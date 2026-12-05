@@ -9,9 +9,9 @@ and is changed for the Mac step by step.
 Mac Plus ROM (kept in the browser); with a System floppy (file picker) it boots to the
 Finder; keyboard, mouse (Pointer Lock), sound, turbo, a monochrome CRT filter and a RAM
 choice work; the floppy library (with a view of the files on HFS and MFS floppies) and
-snapshots too, and a headless automation API with an MCP server (`AUTOMATION.md`). The
-next step is remote sync, SCSI hard disks and deployment
-(`implementation/PORTING.md`). Details in `implementation/NOTES.md`.
+snapshots too, remote sync (WebDAV), SCSI hard disks (SCSI ID 6 and 5, with their own
+library), and a headless automation API with an MCP server (`AUTOMATION.md`). The next
+step is the on-screen keyboard and deployment (`implementation/PORTING.md`). Details in `implementation/NOTES.md`.
 
 **Project language: English.** Documentation, UI text, messages, code comments and
 test names are all in English. (Conversations about the project may happen in any
@@ -25,6 +25,10 @@ has nothing similar). Put your files in `roms/user/` (ignored by git):
 
 - `roms/user/macplus.rom`: Mac Plus ROM, 128 KB.
 - `roms/user/system.image`: a bootable System floppy (DiskCopy 4.2 or raw 800K).
+- `roms/user/hd20-blank.img` (optional): a SCSI hard disk already initialized by a disk
+  setup program, for the hard-disk tests. A new blank disk must be initialized in the Mac:
+  Apple HD SC Setup 1.2.1 does not accept PCE's disk, a patched HD SC Setup 7.3.5 does
+  (`implementation/NOTES.md`, finding 16).
 
 See `roms/user/README.md`.
 

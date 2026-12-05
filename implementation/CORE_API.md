@@ -5,9 +5,9 @@ The core is `build/out/pce_mac_core.js` + `pce_mac_core.wasm`, an Emscripten mod
 memory. The functions are in `core/mac_glue.c`; every `pce_mac_*` name in that file is
 exported automatically by `scripts/build-core.sh`. JS calls them as `Module._pce_mac_*`.
 
-Interface version: **2** (`pce_mac_version`). Increase it when a function is added or
+Interface version: **3** (`pce_mac_version`). Increase it when a function is added or
 changes, and update the version test. 1 = phase 1; 2 = floppy functions
-(`pce_mac_disk_*`).
+(`pce_mac_disk_*`); 3 = SCSI hard disks (`pce_mac_hd_*`).
 
 ## General rules
 
@@ -23,7 +23,7 @@ changes, and update the version test. 1 = phase 1; 2 = floppy functions
 
 | Function | Description |
 |---|---|
-| `int pce_mac_version()` | Interface version (1). |
+| `int pce_mac_version()` | Interface version (3). |
 | `int pce_mac_init(const char *cfg)` | Creates the machine from a configuration text (`core/mac_config.js`). 0 = OK, 1 = a machine exists already, 2 = the text cannot be parsed, 3 = the machine cannot be created. The machine starts after a reset. |
 | `void pce_mac_reset()` | Reset (as the reset switch). |
 | `void pce_mac_set_time(double secs)` | Fixes the host clock that the Mac's RTC reads: Unix seconds at clock count 0, then it advances only with emulated time. A negative value uses the real time. Call it **before** `pce_mac_init` so that the RTC starts from it. Linked with `--wrap=time`. |
@@ -101,6 +101,28 @@ Formats (PCE knows the format from the file's contents and its name):
   MFS (`0xD2D7`) signature at offset 1024. Without one (for example a blank raw image)
   PCE opens it as a plain block device, and the IWM cannot load that: insert returns 3.
   Give such images a DiskCopy header (`NOTES.md`, finding 7).
+
+## SCSI hard disks
+
+`unit` is 0 (SCSI ID 6) or 1 (SCSI ID 5); they are PCE's disks 128 and 129. An image is a
+raw file of 512-byte blocks in `Module.FS`. PCE writes every block the Mac writes to the
+file at once, so the file is always the current disk: read it, nothing needs a flush.
+
+The configuration must have the SCSI controller: `scsi: true` in `core/mac_config.js`
+(the page and the automation always give it). **Without a `scsi` section PCE builds no
+SCSI controller**, and an attached disk is never seen (`NOTES.md`, finding 17).
+
+| Function | Description |
+|---|---|
+| `int pce_mac_hd_attach(unsigned unit, const char *path)` | Opens the image and puts it in the unit (a disk already there is replaced). 0 = done, 1 = unknown unit or no machine, 2 = the file cannot be opened, 3 = PCE refused the disk. It resets the unit's write counter. |
+| `int pce_mac_hd_detach(unsigned unit)` | Closes the unit's image (the file stays). 0 = done or already empty, 1 = unknown unit. A unit without a disk does not answer the Mac. |
+| `int pce_mac_hd_attached(unsigned unit)` | 1 if the unit has a disk. |
+| `unsigned long pce_mac_hd_writes(unsigned unit)` | The Mac's write commands since the attach. Linked with `--wrap=dsk_write_lba`. |
+| `unsigned pce_mac_hd_activity()` | The units read or written since the last call, then clears: bit `unit * 2` = read, `unit * 2 + 1` = write. Linked with `--wrap=dsk_read_lba` and `--wrap=dsk_write_lba`. Floppies are not counted. |
+
+The Mac only looks for SCSI disks when it starts (the ROM loads each disk's driver). So
+attach or detach, then reset. A blank image (all zeros) is seen by a disk setup program
+but not mounted: it has no partition map and no driver (`NOTES.md`, finding 16).
 
 ## Messages
 

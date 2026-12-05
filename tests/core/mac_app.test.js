@@ -5,7 +5,7 @@
 // Prerequisite: scripts/build-core.sh
 //
 // The app runs the machine with stepFrames (paused), so the tests are deterministic.
-// Tests marked "needs the ROM" / "needs the System disk" print NOT RUN without the user's
+// Tests marked "needs the ROM" / "needs the System disk" / "needs the hard disk" print NOT RUN without the user's
 // files (roms/user/README.md). The others use a blank ROM (0xFF bytes).
 
 const assert = require("node:assert/strict");
@@ -270,6 +270,139 @@ test("the Mac's own eject is followed: the drive empties and the floppy comes ba
   app.dispose();
 }, "disk");
 
+// ---- SCSI hard disks ----
+
+// The names of the volumes the Mac has mounted (its VCB queue, low memory 0x356).
+function volumes(app) {
+  function u32(addr) { const b = app.readMemory(addr, 4); return ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0; }
+  const names = [];
+  for (let vcb = u32(0x358), n = 0; vcb && n < 16; vcb = u32(vcb), n++) {
+    const len = app.readMemory(vcb + 44, 1)[0];
+    names.push(Buffer.from(app.readMemory(vcb + 45, len)).toString("latin1"));
+  }
+  return names;
+}
+function hardDiskImage() { return fs.readFileSync(H.HARD_DISK); }
+
+test("hard disks: before the machine runs, a disk is attached at once and shown in the state", async function () {
+  const app = await createApp();
+
+  const result = app.mountHardDisk(0, new Uint8Array(1024 * 1024), "Work.img");
+
+  assert.deepEqual(result, { ok: true, pending: false });
+  assert.deepEqual(app.getState().hardDisks, [
+    { disk: { name: "Work.img", size: 1024 * 1024, modified: false, writes: 0 }, pending: null },
+    { disk: null, pending: null },
+  ]);
+  assert.deepEqual(app.getHardDiskInfo(1), { disk: null, pending: null });
+  app.dispose();
+});
+
+test("hard disks: bad units and images that are not a multiple of 512 bytes, too small or too large are refused", async function () {
+  const app = await createApp();
+
+  assert.deepEqual(app.mountHardDisk(2, new Uint8Array(1024)), { ok: false, reason: "bad-arguments" });
+  assert.deepEqual(app.mountHardDisk(0, null), { ok: false, reason: "bad-arguments" });
+  assert.deepEqual(app.mountHardDisk(0, new Uint8Array(1000)), { ok: false, reason: "bad-image" });
+  assert.deepEqual(app.mountHardDisk(0, new Uint8Array(512)), { ok: false, reason: "bad-image" });
+  assert.deepEqual(app.mountHardDisk(1, new Uint8Array(128 * 1024 * 1024 + 512)), { ok: false, reason: "bad-image" });
+  assert.deepEqual(app.unmountHardDisk(3), { ok: false, reason: "bad-arguments" });
+  assert.deepEqual(app.getState().hardDisks.map(function (h) { return h.disk; }), [null, null]);
+  app.dispose();
+});
+
+test("hard disks: a default name tells the SCSI ID", async function () {
+  const app = await createApp();
+  app.mountHardDisk(0, new Uint8Array(1024));
+  app.mountHardDisk(1, new Uint8Array(1024));
+  assert.deepEqual(app.getState().hardDisks.map(function (h) { return h.disk.name; }), ["harddisk_6.img", "harddisk_5.img"]);
+  app.dispose();
+});
+
+test("hard disks: on a running machine a change waits for reset(), then the old disk comes back in an event", async function () {
+  const app = await createApp();
+  app.mountHardDisk(0, new Uint8Array(1024).fill(1), "Old.img");
+  app.stepFrames(2);
+
+  assert.deepEqual(app.mountHardDisk(0, new Uint8Array(2048).fill(2), "New.img"), { ok: true, pending: true });
+  assert.deepEqual(app.getHardDiskInfo(0).pending, { action: "mount", name: "New.img" });
+  assert.equal(app.getHardDiskInfo(0).disk.name, "Old.img", "the old disk stays until the restart");
+
+  app.reset();
+
+  assert.deepEqual(app.getHardDiskInfo(0), { disk: { name: "New.img", size: 2048, modified: false, writes: 0 }, pending: null });
+  const released = app.events.filter(function (e) { return e.type === "hardDiskReleased"; });
+  assert.equal(released.length, 1);
+  assert.deepEqual([released[0].hardDisk.unit, released[0].hardDisk.name, released[0].hardDisk.modified], [0, "Old.img", false]);
+  assert.deepEqual(Array.from(released[0].hardDisk.bytes.slice(0, 4)), [1, 1, 1, 1]);
+  app.dispose();
+});
+
+test("hard disks: on a running machine unmount waits for powerCycle(); before it runs, unmount returns the bytes", async function () {
+  const app = await createApp();
+  app.mountHardDisk(1, new Uint8Array(1024).fill(7), "Five.img");
+  assert.deepEqual(Array.from(app.unmountHardDisk(1).bytes.slice(0, 2)), [7, 7], "not run yet: out at once");
+  assert.equal(app.getHardDiskInfo(1).disk, null);
+
+  app.mountHardDisk(1, new Uint8Array(1024).fill(8), "Five.img");
+  app.stepFrames(2);
+  assert.deepEqual(app.unmountHardDisk(1), { ok: true, pending: true });
+  assert.deepEqual(app.getHardDiskInfo(1).pending, { action: "unmount" });
+
+  await app.powerCycle();
+
+  assert.deepEqual(app.getHardDiskInfo(1), { disk: null, pending: null });
+  assert.equal(app.events.filter(function (e) { return e.type === "hardDiskReleased"; }).length, 1);
+  app.dispose();
+});
+
+test("hard disks: a disk stays attached after a power cycle and a RAM change", async function () {
+  const app = await createApp();
+  app.mountHardDisk(0, new Uint8Array(4096), "Work.img");
+  app.stepFrames(2);
+  await app.configure({ ramKB: 1024 });
+  assert.equal(app.getHardDiskInfo(0).disk.name, "Work.img");
+  app.dispose();
+});
+
+test("hard disks: snapshots are refused while a disk is mounted or waits for a restart", async function () {
+  const app = await createApp();
+  const snap = app.saveSnapshot();
+  app.mountHardDisk(0, new Uint8Array(1024));
+
+  assert.throws(function () { app.saveSnapshot(); }, { name: "HardDiskMountedError" });
+  await assert.rejects(app.loadSnapshot(snap), { name: "HardDiskMountedError" });
+
+  app.stepFrames(2);
+  app.unmountHardDisk(0);                 // waits for the restart: still refused
+  assert.throws(function () { app.saveSnapshot(); }, /unmount it and restart the machine first/);
+  app.reset();
+  assert.equal(app.saveSnapshot().version, 1);
+  app.dispose();
+});
+
+test("hard disks: the Mac mounts the disk at start-up; its writes make it modified until a flush", async function () {
+  const app = await createApp({ rom: romBytes(), time: H.FIXED_TIME });
+  app.mountFloppy(0, systemDisk(), "System.image");
+  const original = hardDiskImage();
+  app.mountHardDisk(0, original, "HD20.img");
+
+  app.stepFrames(FINDER_FRAME);
+
+  assert.equal(volumes(app).length, 2, volumes(app).join(", "));
+  const info = app.getHardDiskInfo(0).disk;
+  assert.equal(info.modified, true);
+  assert.ok(info.writes > 0);
+  const activity = app.events.filter(function (e) { return e.type === "hardDiskActivity"; }).map(function (e) { return e.activity; });
+  assert.deepEqual(activity.filter(function (a) { return a.unit === 1; }), [], "nothing in SCSI ID 5");
+  assert.ok(activity.some(function (a) { return a.unit === 0; }));
+  const flushed = app.flushHardDisk(0);
+  assert.equal(flushed.bytes.length, original.length);
+  assert.notDeepEqual(Buffer.from(flushed.bytes), original);
+  assert.equal(app.getHardDiskInfo(0).disk.modified, false);
+  app.dispose();
+}, "hd");
+
 (async function main() {
   const only = process.argv.find(function (a) { return a.indexOf("--only=") === 0; });
   const filter = only ? only.slice(7) : null;
@@ -277,7 +410,8 @@ test("the Mac's own eject is followed: the drive empties and the floppy comes ba
   for (const t of tests) {
     if (filter && t.name.indexOf(filter) < 0) continue;
     const missing = (t.needs === "rom" && !H.ROM_FILE) ? "the Mac Plus ROM"
-      : (t.needs === "disk" && (!H.ROM_FILE || !H.SYSTEM_DISK)) ? "the ROM and the System disk" : null;
+      : (t.needs === "disk" && (!H.ROM_FILE || !H.SYSTEM_DISK)) ? "the ROM and the System disk"
+      : (t.needs === "hd" && (!H.ROM_FILE || !H.SYSTEM_DISK || !H.HARD_DISK)) ? "the ROM, the System disk and an initialized hard disk" : null;
     if (missing) {
       notRun++;
       console.log("NOT RUN - " + t.name + " (needs " + missing + "; see roms/user/README.md)");

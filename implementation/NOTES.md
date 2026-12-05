@@ -27,8 +27,11 @@ names are all in English. Conversations about the project may be in any language
   contents view (finding 14). Step 2 is done. **Step 3, automation** (2026-12-05):
   `automation/headless.js` and `automation/mcp_server.js` on top of `PCE_MACApp`
   (finding 15; `AUTOMATION.md`). **Step 4** in progress: remote sync (WebDAV) is done
-  (`LIBRARY.md`); SCSI hard disks wait for test material from the user
-  (`REQUIREMENTS.md`, "Open questions"); then the on-screen keyboard and deployment.
+  (`LIBRARY.md`); **SCSI hard disks are done** (2026-12-05, findings 16-17): the core's
+  `pce_mac_hd_*` (interface version 3), `mac_hd_image.js` (partition map, HFS
+  partitions), the hard-disk library and panel (SCSI ID 6 and 5, the activity lights, the
+  server by hand), the automation's hard-disk actions; next the on-screen keyboard and
+  deployment.
 - **After phase 2:** other Mac models, chosen by the ROM (`REQUIREMENTS.md`, decision 7).
 - The HFS/MFS reader read and verified 16 real floppies of the user (10 MFS: the 128K
   bundle and System 3.2 installation disks; 6 HFS: System Tools, Excel, Word) without an
@@ -308,6 +311,11 @@ now refused.
   `Apple_Driver43` 64-95, `Apple_HFS` 96-40927, `Apple_Free`). The HFS reader
   (`openVolume`) reads the partition; `verify` refuses it today because it accepts only
   floppy sizes.
+- **The System matters.** Booted from the 128K bundle's "System Disk" (400K, the System of
+  the original Mac 128K), HD SC Setup 7.3.5 finds no drive ("Drive selection failed"), the
+  same message as 1.2.1. Under System 3.2 ("Plus System Tools v1.1") or the System of the
+  HD SC Setup 1.2.1 floppy it sees the disk. Found when the user's page showed the error
+  (it was not the browser: Chrome, Firefox and Node behave the same).
 - The patched application came as a StuffIt 5 file with only a resource fork. `unar -k
   visible` writes that fork as an **AppleDouble** file (82-byte header): take entry 2. It
   was put on an 800K HFS floppy with `hfsutils` (`hformat`, `hcopy -m` with a MacBinary II
@@ -315,6 +323,33 @@ now refused.
 - The formatted image holds Apple's driver, so it stays in `roms/user/` (never in the
   repository or in fixtures). Tests that need it are "needs the hard disk" and print
   `NOT RUN` without it.
+
+### 17. SCSI hard disks in the page (2026-12-05)
+
+- **PCE builds the SCSI controller only when the configuration has a `scsi` section**
+  (`macplus.c`, `mac_setup_scsi`). Without it the Mac sees no SCSI bus, and a disk the glue
+  attaches is never read. `core/mac_config.js` has `scsi: true` for an empty section (the
+  defaults stay without one); `PCE_MACApp` always uses it. Found by a core test that failed.
+- The glue attaches a disk at run time like pce_ST: PCE's disk 128 (unit 0) or 129
+  (unit 1), and `mac_scsi_set_drive` gives the unit SCSI ID 6 or 5. An ID without a disk
+  does not answer the selection (`scsi.c`), so an empty unit is not seen.
+- The units are **SCSI ID 6 and ID 5**. There is no order rule like TOS's C:/D:: either
+  unit can hold a disk alone. One disk cannot be in both units.
+- The Mac only loads SCSI drivers when it starts, so a change on a machine that has run
+  waits for the page's reset or power cycle (as in pce_ST). The Mac's own Restart (Special
+  menu) does not apply it.
+- Blank disks are all zeros: the Mac needs Apple's driver on the disk, which the page
+  cannot make (finding 16). The panel says so when it creates or receives such a disk
+  (`describe`: blank, no driver, not a Mac disk).
+- Limit: 128 MB per image (the page keeps a copy in the worker, the core's file and the
+  library). Snapshots are refused while a hard disk is mounted (the disk is outside the
+  module's memory, as in pce_ST).
+- **Checked by the user in the page (2026-12-05):** a new 20 MB disk, initialized with HD SC
+  Setup 7.3.5 under System 3.2, the System Folder and Utilities Folder copied to it in the
+  Finder, the floppies taken out: the Mac boots from the SCSI disk.
+- The volumes the Mac mounted are read in tests from its VCB queue (low memory `0x356`,
+  name at VCB offset 44): the System floppy alone gives one volume, with an initialized
+  hard disk two.
 
 ### Building on a Windows drive
 
@@ -362,8 +397,10 @@ following and the RAM change removed, 3 browser tests failed; with the `html` he
 removed, the layout test failed.
 
 **Not verified:** two floppies at once (external drive with the Mac using it), 400K (MFS)
-floppies, raw images with a volume (only a synthetic one with `BD`), SCSI hard disks, the
-Mac SE/Classic models, RAM sizes 2 MB and 2.5 MB booted to the Finder, snapshots. In the
+floppies, raw images with a volume (only a synthetic one with `BD`), booting from a SCSI hard disk
+in an automated test (the test disk has no System; the user did it by hand on 2026-12-05,
+see finding 17), two initialized disks at once, hard disks larger than 20 MB,
+initializing a disk in an automated test (done by hand, finding 16), the Mac SE/Classic models, RAM sizes 2 MB and 2.5 MB booted to the Finder, snapshots. In the
 browser: Firefox and Safari (the 22 255 Hz `AudioContext` in particular), a real GPU for
 the CRT filter (headless Chrome renders WebGL in software), real touch devices (the touch
 code is ported but has no test yet), fullscreen, audio heard on a real device.
@@ -393,9 +430,8 @@ test), comes with a test, and is listed here. Prefer the glue when a change can 
 
 ## Next step
 
-Phase 2, step 4 (`PORTING.md`): remote sync (WebDAV), SCSI hard disks (core: attach and
-detach; a blank disk needs a partition map and a driver: try "HD SC Setup"), the on-screen
-keyboard, deployment. Also open: PRAM is lost at
+Phase 2, step 4 (`PORTING.md`): the on-screen keyboard, then deployment (remote sync and
+SCSI hard disks are done). Also open: PRAM is lost at
 every power cycle (it lives in the module's file system), a real Mac keeps it with a
 battery; drive activity LEDs need IWM activity from the core.
 

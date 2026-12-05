@@ -114,6 +114,9 @@
               <button id="btnSnapshots" class="toggle-btn" title="Show the snapshot controls." aria-label="Show the snapshot controls." aria-pressed="false">
                 <i class="fa-solid fa-camera-retro"></i>
               </button>
+              <button id="btnHardDisks" class="toggle-btn" title="Show the SCSI hard disks." aria-label="Show the hard disks." aria-pressed="false">
+                <i class="fa-solid fa-server"></i>
+              </button>
             </div>
           </div>
           <div class="layoutSchemeControls" role="group" aria-label="Presentation layout">
@@ -387,12 +390,71 @@
           <div class="snapshot-card">
             <div class="snapshot-card-label">Contents</div>
             <div class="snapshot-card-value">The whole machine</div>
-            <div class="snapshot-card-meta">RAM, CPU and chip state, and the floppies in both drives. The ROM is not included: a snapshot needs the ROM it was taken with.</div>
+            <div class="snapshot-card-meta">RAM, CPU and chip state, and the floppies in both drives. The ROM is not included: a snapshot needs the ROM it was taken with. Not available while a hard disk is mounted.</div>
           </div>
         </div>
         <div class="snapshot-statusbar">
           <span class="snapshot-status">Ready.</span>
         </div>
+      </section>
+      <section id="hardDiskPanel" class="snapshotPanel hardDiskPanel" hidden aria-label="Hard disks">
+        <div class="snapshot-titlebar">
+          <i class="fa-solid fa-server snapshot-title-icon"></i>
+          <span class="snapshot-title-text">Hard disks</span>
+          <span class="snapshot-title-meta">SCSI ID 6 and ID 5, up to 128 MB</span>
+        </div>
+        <div class="snapshot-toolbar">
+          <label class="snapshot-label" for="hdNewName">New</label>
+          <input id="hdNewName" class="hd-new-name" type="text" value="Hard disk.img" maxlength="64" aria-label="Name of the new hard disk" />
+          <select class="hd-size" aria-label="Size of the new hard disk">
+            <option value="20" selected>20 MB</option>
+            <option value="40">40 MB</option>
+            <option value="80">80 MB</option>
+          </select>
+          <button type="button" class="snapshot-btn hd-create" title="Create a blank hard disk in the library. Initialize it in the Mac with a disk setup program.">Create</button>
+          <span class="snapshot-toolbar-sep"></span>
+          <button type="button" class="snapshot-btn hd-upload" title="Add a hard-disk image (raw, 512-byte blocks, up to 128 MB) to the library.">
+            <i class="fa-solid fa-upload" aria-hidden="true"></i>&nbsp;Upload
+          </button>
+          <input type="file" class="hd-upload-input" hidden />
+          <button type="button" class="snapshot-btn hd-from-server" disabled title="Connect remote sync in the floppy library first.">
+            <i class="fa-solid fa-cloud-arrow-down" aria-hidden="true"></i>&nbsp;From server
+          </button>
+        </div>
+        <div class="snapshot-body hd-units">
+          <div class="snapshot-card hd-unit" data-unit="0">
+            <div class="snapshot-card-label">SCSI ID 6 <span class="disklib-mounted-activity hd-led" data-unit="0" title="No activity" aria-label="No activity"></span></div>
+            <div class="snapshot-card-value hd-unit-name is-empty">Empty</div>
+            <div class="snapshot-card-meta hd-unit-meta">No disk.</div>
+            <button type="button" class="snapshot-btn hd-unmount" disabled>Unmount</button>
+          </div>
+          <div class="snapshot-card hd-unit" data-unit="1">
+            <div class="snapshot-card-label">SCSI ID 5 <span class="disklib-mounted-activity hd-led" data-unit="1" title="No activity" aria-label="No activity"></span></div>
+            <div class="snapshot-card-value hd-unit-name is-empty">Empty</div>
+            <div class="snapshot-card-meta hd-unit-meta">No disk.</div>
+            <button type="button" class="snapshot-btn hd-unmount" disabled>Unmount</button>
+          </div>
+        </div>
+        <ul class="hd-list" aria-label="Hard disks in the library"></ul>
+        <div class="snapshot-statusbar">
+          <span class="hd-status snapshot-status">Ready.</span>
+        </div>
+        <dialog class="hd-restart-dialog" aria-labelledby="hdRestartTitle">
+          <h2 id="hdRestartTitle">Restart the machine?</h2>
+          <p class="hd-restart-text"></p>
+          <div class="hd-restart-actions">
+            <button type="button" class="snapshot-btn hd-restart-now">Restart now</button>
+            <button type="button" class="snapshot-btn hd-restart-later">Later</button>
+          </div>
+        </dialog>
+        <dialog class="hd-server-dialog" aria-labelledby="hdServerTitle">
+          <h2 id="hdServerTitle">Hard disks on the server</h2>
+          <p class="hd-server-text">Folder harddisks/ of the remote-sync folder. A disk you add here becomes a new disk in the library.</p>
+          <ul class="hd-server-list" aria-label="Hard disks on the server"></ul>
+          <div class="hd-restart-actions">
+            <button type="button" class="snapshot-btn hd-server-close">Close</button>
+          </div>
+        </dialog>
       </section>
       </div>
     </main>
@@ -423,6 +485,8 @@
     <script src="js/core/app_proxy.js"></script>
     <script src="js/core/rom_library.js"></script>
     <script src="js/core/mac_image.js"></script>
+    <script src="js/core/mac_hd_image.js"></script>
+    <script src="js/core/hd_library.js"></script>
     <script src="js/core/library_archive.js"></script>
     <script src="js/core/library_package.js"></script>
     <script src="js/core/disk_library.js"></script>
@@ -432,6 +496,8 @@
     <script src="js/app/remote_workspace.js"></script>
     <script src="js/app/remote_library.js"></script>
     <script src="js/app/remote_sync_ui.js"></script>
+    <script src="js/app/hd_remote.js"></script>
+    <script src="js/app/harddisk_ui.js"></script>
     <script src="js/app/ui.js"></script>
     <script src="js/app/pce_mac.js"></script>
   </body>

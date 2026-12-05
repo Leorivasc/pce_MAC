@@ -1,7 +1,7 @@
 // PCE_MACApp: the machine as the shell sees it. It runs inside the emulation
 // worker and wraps the WASM core (pce_mac_core) with: the run loop at real-time
 // pace (or faster), video rendering, audio output, keyboard/mouse input, floppy
-// media and debugging access. The main thread talks to it through
+// media, SCSI hard disks and debugging access. The main thread talks to it through
 // js/core/app_proxy.js and emulator_worker.js.
 //
 // Usage (inside the worker):
@@ -13,13 +13,15 @@
   "use strict";
 
   const MAC_CPU_CLOCK = 7833600;       // clock units per emulated second
-  const CORE_API_VERSION = 2;          // see pce_mac_version in core/mac_glue.c
+  const CORE_API_VERSION = 3;          // see pce_mac_version in core/mac_glue.c
   const MAX_CATCHUP_MS = 100;          // never emulate more than 100 ms at once
   const MAX_WORK_MS = 50;              // cut a tick short after this much work
   const TURBO_WORK_MS = 12;            // working time per tick at maximum speed
   const STATS_INTERVAL_MS = 500;
   const TURBO_PAINT_INTERVAL_MS = 100;  // at maximum speed the picture is refreshed 10 times a second
   const DEFAULT_CONFIG = { ramKB: 4096 };
+  const HD_UNITS = 2;                  // unit 0 = SCSI ID 6, unit 1 = SCSI ID 5
+  const HD_MAX_BYTES = 128 * 1024 * 1024;
 
   function withStr(M, text, fn) {
     const n = M.lengthBytesUTF8(text) + 1;
@@ -73,6 +75,12 @@
     let lastModified = "";
     // { name, bytes, file } for the internal (0) and the external (1) drive.
     const floppies = [null, null];
+    // SCSI hard disks: { name, bytes, baseWrites, dirty } for unit 0 (SCSI ID 6) and unit 1
+    // (SCSI ID 5). The Mac only looks for them when it starts, so a change on a running
+    // machine waits in hdPending (undefined = none, null = take out, { name, bytes } = put in)
+    // until reset() or powerCycle().
+    const hardDisks = [null, null];
+    const hdPending = [undefined, undefined];
 
     // ---- state reporting ----
 
@@ -93,6 +101,7 @@
           if (!f) return null;
           return { name: f.name, size: f.bytes.length, modified: isModified(drive) };
         }),
+        hardDisks: [hdInfo(0), hdInfo(1)],
       };
     }
 
@@ -180,6 +189,80 @@
       }
     }
 
+    // ---- hard disks ----
+    // The core writes every block the Mac writes to the image file at once, so the file is
+    // always the current disk; nothing needs flushing. The write counter tells whether it
+    // changed.
+
+    function hdFile(unit) { return "/disks/hd" + unit + ".img"; }
+    function machineStarted() { return !!M && M._pce_mac_clock_count() > 0; }
+
+    function attachHd(unit) {
+      const h = hardDisks[unit];
+      if (!h) return M._pce_mac_hd_detach(unit);
+      M.FS.writeFile(hdFile(unit), h.bytes);
+      h.baseWrites = 0;                  // attaching starts the core's write counter again
+      return withStr(M, hdFile(unit), function (p) { return M._pce_mac_hd_attach(unit, p); });
+    }
+
+    // Copies the Mac's changes from the core's file into hardDisks[unit].bytes.
+    function pullHd(unit) {
+      const h = hardDisks[unit];
+      if (!M || !h) return;
+      const writes = M._pce_mac_hd_writes(unit);
+      if (writes !== h.baseWrites) { h.dirty = true; h.baseWrites = writes; }
+      try { h.bytes = new Uint8Array(M.FS.readFile(hdFile(unit))); } catch (e) { /* keep the old bytes */ }
+    }
+
+    function hdModified(unit) {
+      const h = hardDisks[unit];
+      return !!h && (h.dirty || (!!M && M._pce_mac_hd_writes(unit) !== h.baseWrites));
+    }
+
+    function hdInfo(unit) {
+      const h = hardDisks[unit], p = hdPending[unit];
+      return {
+        // writes: the Mac's write commands since the disk was attached (the page saves the
+        // disk once it stops changing).
+        disk: h ? { name: h.name, size: h.bytes.length, modified: hdModified(unit), writes: M ? M._pce_mac_hd_writes(unit) : 0 } : null,
+        pending: p === undefined ? null : p === null ? { action: "unmount" } : { action: "mount", name: p.name },
+      };
+    }
+
+    // Applies the changes waiting for a restart. The disk that leaves is handed to the page
+    // (a "hardDiskReleased" event with its final bytes) so that it can be kept.
+    function applyPendingHd() {
+      for (let u = 0; u < HD_UNITS; u++) {
+        if (hdPending[u] === undefined) continue;
+        pullHd(u);
+        const old = hardDisks[u], next = hdPending[u];
+        hardDisks[u] = next ? { name: next.name, bytes: next.bytes, baseWrites: 0, dirty: false } : null;
+        hdPending[u] = undefined;
+        if (M && attachHd(u) !== 0) {
+          emit({ type: "log", text: "The hard disk " + hardDisks[u].name + " could not be attached" });
+          hardDisks[u] = null;
+        }
+        if (old) emit({ type: "hardDiskReleased", hardDisk: { unit: u, name: old.name, bytes: old.bytes, modified: old.dirty } });
+      }
+    }
+
+    // A snapshot is the module's memory; a hard disk is a file outside it, too large to
+    // save with every snapshot, and the Mac keeps its own copy of the disk's state in RAM.
+    function refuseWithHardDisks() {
+      if (hardDisks[0] || hardDisks[1] || hdPending[0] || hdPending[1]) {
+        const err = new Error("Snapshots are not available while a hard disk is mounted: unmount it and restart the machine first.");
+        err.name = "HardDiskMountedError";
+        throw err;
+      }
+    }
+
+    function emitHdActivity() {
+      const hd = M._pce_mac_hd_activity();
+      for (let u = 0; u < HD_UNITS && hd; u++) {
+        if (hd & (3 << (u * 2))) emit({ type: "hardDiskActivity", activity: { unit: u, operation: (hd >> (u * 2)) & 2 ? "write" : "read" } });
+      }
+    }
+
     // ---- core lifecycle ----
 
     function disposeCore() {
@@ -190,6 +273,8 @@
     async function bootCore() {
       const token = ++bootToken;
       for (let d = 0; d < 2; d++) pullFloppy(d);
+      for (let u = 0; u < HD_UNITS; u++) pullHd(u);
+      applyPendingHd();
       disposeCore();
       if (!rom) { emitState(); return false; }
       const module = await root.PCE_MACCoreFactory({
@@ -206,7 +291,7 @@
       module.FS.mkdir("/disks");
       module.FS.writeFile("/mac/mac-plus.rom", rom);
       module._pce_mac_set_time(startTime);
-      const rc = withStr(module, root.PCE_MACConfig.build({ romFile: "/mac/mac-plus.rom", ramKB: config.ramKB }),
+      const rc = withStr(module, root.PCE_MACConfig.build({ romFile: "/mac/mac-plus.rom", ramKB: config.ramKB, scsi: true }),
         function (p) { return module._pce_mac_init(p); });
       if (rc !== 0) throw new Error("pce_mac_init failed: " + rc);
       M = module;
@@ -216,6 +301,12 @@
         if (floppies[d] && mountIntoCore(d) !== 0) {
           emit({ type: "log", text: "The floppy " + floppies[d].name + " could not be inserted" });
           floppies[d] = null;
+        }
+      }
+      for (let u = 0; u < HD_UNITS; u++) {
+        if (hardDisks[u] && attachHd(u) !== 0) {
+          emit({ type: "log", text: "The hard disk " + hardDisks[u].name + " could not be attached" });
+          hardDisks[u] = null;
         }
       }
       paint();
@@ -264,6 +355,7 @@
       }
 
       followMacEjects();
+      emitHdActivity();
       drawIfNew();
       sendAudio();
 
@@ -277,9 +369,10 @@
           clock: M._pce_mac_clock_count(),
         };
         emit({ type: "stats", stats: lastStats });
-        // Tell the page about unsaved floppy changes, every tick while there are any (a write
+        // Tell the page about unsaved floppy and hard-disk changes, every tick while there are any (a write
         // right after a save must not be missed) and when they stop.
-        const modifiedNow = floppies.map(function (f, d) { return isModified(d); }).join();
+        const modifiedNow = floppies.map(function (f, d) { return isModified(d); })
+          .concat([hdModified(0), hdModified(1)]).join();
         if (modifiedNow !== lastModified || modifiedNow.indexOf("true") >= 0) { lastModified = modifiedNow; emitState(); }
         stats = { windowStart: now, frames: 0, emulatedMs: 0 };
       }
@@ -343,9 +436,11 @@
       start: function () { requireCore(); setRunning(true); return true; },
       pause: function () { setRunning(false); return true; },
 
-      // Reset switch: CPU and devices restart, RAM is kept.
+      // Reset switch: CPU and devices restart, RAM is kept. Hard-disk changes waiting for a
+      // restart are applied first.
       reset: function () {
         const core = requireCore();
+        applyPendingHd();
         core._pce_mac_reset();
         lastDrawnFrame = -1;
         paint();
@@ -353,7 +448,8 @@
         return true;
       },
 
-      // Power cycle: a brand-new machine (RAM cleared). Floppies stay in their drives.
+      // Power cycle: a brand-new machine (RAM cleared). Floppies stay in their drives;
+      // hard-disk changes waiting for a restart are applied.
       powerCycle: async function () {
         const wasRunning = running;
         setRunning(false);
@@ -453,6 +549,55 @@
       },
       hasMountedFloppy: function (drive) { return !!floppies[drive]; },
 
+      // ---- SCSI hard disks (unit 0 = SCSI ID 6, unit 1 = SCSI ID 5) ----
+
+      // A raw image of 512-byte blocks, up to 128 MB. While the machine has not run yet it is
+      // attached at once; otherwise it waits for reset() or powerCycle() (pending: true).
+      mountHardDisk: function (unit, bytes, name) {
+        const data = toBytes(bytes);
+        if (!data || (unit !== 0 && unit !== 1)) return { ok: false, reason: "bad-arguments" };
+        if (data.length % 512 !== 0 || data.length < 1024 || data.length > HD_MAX_BYTES) return { ok: false, reason: "bad-image" };
+        const disk = { name: name || ("harddisk_" + (unit === 0 ? 6 : 5) + ".img"), bytes: new Uint8Array(data) };
+        if (machineStarted()) {
+          hdPending[unit] = disk;
+          emitState();
+          return { ok: true, pending: true };
+        }
+        hardDisks[unit] = { name: disk.name, bytes: disk.bytes, baseWrites: 0, dirty: false };
+        hdPending[unit] = undefined;
+        const rc = M ? attachHd(unit) : 0;
+        if (rc !== 0) hardDisks[unit] = null;
+        emitState();
+        return rc === 0 ? { ok: true, pending: false } : { ok: false, reason: "rejected", rc: rc };
+      },
+      // On a running machine the disk stays until reset() or powerCycle(), and then comes back
+      // in a "hardDiskReleased" event. Otherwise it is removed at once and returned here.
+      unmountHardDisk: function (unit) {
+        if (unit !== 0 && unit !== 1) return { ok: false, reason: "bad-arguments" };
+        if (machineStarted() && hardDisks[unit]) {
+          hdPending[unit] = null;
+          emitState();
+          return { ok: true, pending: true };
+        }
+        pullHd(unit);
+        const old = hardDisks[unit];
+        hardDisks[unit] = null;
+        hdPending[unit] = undefined;
+        if (M) M._pce_mac_hd_detach(unit);
+        emitState();
+        return { ok: true, pending: false, bytes: old ? old.bytes : null };
+      },
+      // The current image (with the Mac's writes) as a copy, or null; it clears "modified".
+      flushHardDisk: function (unit) {
+        const h = hardDisks[unit];
+        if (!h) return null;
+        pullHd(unit);
+        h.dirty = false;
+        emitState();
+        return { name: h.name, bytes: new Uint8Array(h.bytes) };
+      },
+      getHardDiskInfo: function (unit) { return hdInfo(unit); },
+
       // ---- snapshots ----
       // The whole machine is the core module's memory: it is copied as it is. The floppies
       // are saved with it, because their files live in the module's file system, outside
@@ -461,6 +606,7 @@
 
       saveSnapshot: function () {
         const core = requireCore();
+        refuseWithHardDisks();
         for (let d = 0; d < 2; d++) pullFloppy(d);
         return {
           version: 1,
@@ -471,6 +617,7 @@
       },
       loadSnapshot: async function (snap) {
         if (!snap || snap.version !== 1) throw new Error("Unsupported snapshot");
+        refuseWithHardDisks();
         const wasRunning = running;
         setRunning(false);
         config = Object.assign({}, DEFAULT_CONFIG, snap.config);
@@ -523,6 +670,7 @@
           core._pce_mac_audio_clear();
         }
         followMacEjects();
+        emitHdActivity();
         drawIfNew();
         return true;
       },

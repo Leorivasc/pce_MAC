@@ -22,6 +22,9 @@ function userFile(envName, defaultName) {
 }
 const ROM_FILE = userFile("PCE_MAC_ROM", "macplus.rom");
 const SYSTEM_DISK = userFile("PCE_MAC_SYSTEM_DISK", "system.image");
+// A 20 MB SCSI hard disk already initialized by a disk setup program (it holds Apple's
+// driver, so it is never in the repository).
+const HARD_DISK = userFile("PCE_MAC_HARD_DISK", "hd20-blank.img");
 
 // A ROM of 0xFF bytes: the machine is built and clocked, the CPU only takes exceptions.
 const BLANK_ROM = Buffer.alloc(131072, 0xff);
@@ -32,7 +35,8 @@ function requireCore() {
 }
 
 // options: rom (bytes), floppies ([bytes|null, bytes|null] with .ext names), floppyExt,
-//          hardDisk (bytes), ramKB, time (seconds or -1 for the real time),
+//          hardDisk (bytes), scsi (true: the SCSI controller, for hdAttach), ramKB,
+//          time (seconds or -1 for the real time),
 //          configText (raw text, replaces the generated one), log (function)
 async function createCore(options) {
   const opts = Object.assign({ rom: BLANK_ROM, floppies: [], floppyExt: ".image", time: FIXED_TIME }, options || {});
@@ -68,7 +72,8 @@ async function createCore(options) {
     romFile: "/mac/mac-plus.rom",
     ramKB: opts.ramKB || 4096,
     floppies: floppyFiles,
-    hardDisk: opts.hardDisk ? "/disks/hd0.img" : null
+    hardDisk: opts.hardDisk ? "/disks/hd0.img" : null,
+    scsi: !!opts.scsi
   });
   const rc = withStr(cfgText, function (p) { return M._pce_mac_init(p); });
 
@@ -111,6 +116,22 @@ async function createCore(options) {
     diskFlush: function (drive) { return M._pce_mac_disk_flush(drive); },
     diskModified: function (drive) { return M._pce_mac_disk_modified(drive); },
     diskInserted: function (drive) { return M._pce_mac_disk_inserted(drive); },
+    // SCSI hard disks. unit: 0 (SCSI ID 6) or 1 (SCSI ID 5). See pce_mac_hd_attach.
+    hdAttach: function (unit, file) { return withStr(file, function (p) { return M._pce_mac_hd_attach(unit, p); }); },
+    hdDetach: function (unit) { return M._pce_mac_hd_detach(unit); },
+    hdAttached: function (unit) { return M._pce_mac_hd_attached(unit); },
+    hdWrites: function (unit) { return M._pce_mac_hd_writes(unit); },
+    hdActivity: function () { return M._pce_mac_hd_activity(); },
+    // The names of the volumes the Mac has mounted (its VCB queue, low memory 0x356).
+    volumes: function () {
+      const names = [];
+      for (let vcb = api.peek32(0x358), n = 0; vcb && n < 16; vcb = api.peek32(vcb), n++) {
+        let name = "";
+        for (let i = 0; i < M._pce_mac_peek8(vcb + 44); i++) name += String.fromCharCode(M._pce_mac_peek8(vcb + 45 + i));
+        names.push(name);
+      }
+      return names;
+    },
     writeFile: function (file, bytes) { M.FS.writeFile(file, bytes); },
     readFile: function (file) { return Buffer.from(M.FS.readFile(file)); },
     audio: function () {
@@ -207,5 +228,6 @@ module.exports = {
   FIXED_TIME: FIXED_TIME,
   ROM_FILE: ROM_FILE,
   SYSTEM_DISK: SYSTEM_DISK,
+  HARD_DISK: HARD_DISK,
   BLANK_ROM: BLANK_ROM
 };

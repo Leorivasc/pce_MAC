@@ -17,6 +17,7 @@
   };
   const ASYNC_METHODS = [
     "pause", "reset", "powerCycle", "configure", "unmountFloppy", "flushFloppy", "saveSnapshot",
+    "unmountHardDisk", "flushHardDisk",
     "readMemory", "writeMemory", "getRegisters", "stepFrames",
     "getStateHash", "captureScreenshot", "getCounters",
   ];
@@ -24,7 +25,7 @@
   function create(opts) {
     const options = opts || {};
     const canvas = options.canvas;
-    const listeners = { state: [], stats: [], log: [], error: [], floppyEjected: [] };
+    const listeners = { state: [], stats: [], log: [], error: [], floppyEjected: [], hardDiskActivity: [], hardDiskReleased: [] };
     const pending = new Map();
     const pressedKeys = new Set();
     let nextId = 1;
@@ -32,6 +33,7 @@
       ready: false, running: false, turbo: !!options.turbo, audioEnabled: options.audioEnabled !== false,
       crtEnabled: options.crtEnabled !== false, romLoaded: false, config: Object.assign({}, options.config),
       video: { width: 0, height: 0 }, backend: "none", floppies: [null, null],
+      hardDisks: [{ disk: null, pending: null }, { disk: null, pending: null }],
     };
     let lastStats = null;
     let audioContext = null;
@@ -55,6 +57,8 @@
       if (event.type === "state") { state = event.state; emit("state", state); }
       else if (event.type === "stats") { lastStats = event.stats; emit("stats", lastStats); }
       else if (event.type === "floppyEjected") emit("floppyEjected", event.floppy);
+      else if (event.type === "hardDiskActivity") emit("hardDiskActivity", event.activity);
+      else if (event.type === "hardDiskReleased") emit("hardDiskReleased", event.hardDisk);
       else if (event.type === "log") emit("log", event.text);
     }
 
@@ -136,6 +140,10 @@
       onStats: function (fn) { listeners.stats.push(fn); },
       // The Mac ejected a floppy: { drive, name, bytes, modified }. The drive is empty now.
       onFloppyEjected: function (fn) { listeners.floppyEjected.push(fn); },
+      // The Mac read or wrote a hard disk: { unit, operation: "read" | "write" }.
+      onHardDiskActivity: function (fn) { listeners.hardDiskActivity.push(fn); },
+      // A hard disk left the machine at a restart: { unit, name, bytes, modified }.
+      onHardDiskReleased: function (fn) { listeners.hardDiskReleased.push(fn); },
       onLog: function (fn) { listeners.log.push(fn); },
       onError: function (fn) { listeners.error.push(fn); },
 
@@ -152,6 +160,7 @@
       getRendererBackend: function () { return state.backend; },
       hasMountedFloppy: function (drive) { return !!state.floppies[drive]; },
       getFloppyInfo: function (drive) { return state.floppies[drive]; },
+      getHardDiskInfo: function (unit) { return state.hardDisks ? state.hardDisks[unit] : { disk: null, pending: null }; },
       getStats: function () { return lastStats; },
       getAudioStatus: function () {
         return Object.assign({ contextState: audioContext ? audioContext.state : "none", sampleRate: audioContext ? audioContext.sampleRate : 0 }, audioStats);
@@ -181,6 +190,10 @@
       mountFloppy: function (drive, bytes, name) {
         const copy = new Uint8Array(bytes);        // the caller keeps its own bytes
         return rpc("mountFloppy", [drive, copy, name], [copy.buffer]);
+      },
+      mountHardDisk: function (unit, bytes, name) {
+        const copy = new Uint8Array(bytes);
+        return rpc("mountHardDisk", [unit, copy, name], [copy.buffer]);
       },
       loadRom: function (bytes) {
         const copy = new Uint8Array(bytes);

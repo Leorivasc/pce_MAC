@@ -222,7 +222,7 @@ async function launch(options) {
           try { await page.evaluate("try { localStorage.clear(); } catch (e) { /* no storage */ } true"); } catch (e) { /* the page may be gone */ }
           // Empties every object store (deleting the databases would block while the
           // page still holds its connections).
-          const clear = "Promise.all(['pce_mac_disk_library', 'pce_mac_rom_library', 'pce_mac_snapshots'].map(function (name) {" +
+          const clear = "Promise.all(['pce_mac_disk_library', 'pce_mac_rom_library', 'pce_mac_snapshots', 'pce_mac_hd_library'].map(function (name) {" +
             " return new Promise(function (resolve) {" +
             "  var req = indexedDB.open(name);" +
             "  req.onerror = req.onblocked = function () { resolve(); };" +

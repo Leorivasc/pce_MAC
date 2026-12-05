@@ -32,7 +32,7 @@ file is the plan and the record. Update the "Done" column when a piece is ported
 | Floppy formats | `.st`, `.msa`, `.stx` (Pasti) | DiskCopy 4.2 (`.image`, `.dc42`), raw 400K/800K (`.img`, `.dsk`), maybe `.psi`/`.pri`. MacBinary-wrapped images may appear. `.image.rsrc` files beside images are Mac resource forks from copies: ignore them. |
 | Floppy file view | FAT12 (`st_image.js`): list, read, add files | **MFS** (400K, System 1-2) and **HFS** (800K, System 3+): a new reader. Adding files to HFS is much harder than FAT12: plan it as its own step. Files have resource forks and type/creator codes. |
 | Disk change | Eject + insert with a 0.5 s gap (finding 27 of pce_ST) | The Mac ejects floppies by itself (software eject, PCE message `disk.eject`). The page must follow the Mac's ejects and offer insert; the "Download" of a floppy must flush it first. To study. |
-| Hard disk | ACSI, FAT16, C:/D:, built by `hd_image.js` | **SCSI** (ID 6, PCE drive 128). Blank disks need an Apple partition map and a driver; the Mac's own "HD SC Setup" (on System Tools) may format a blank image. To study. |
+| Hard disk | ACSI, FAT16, C:/D:, built by `hd_image.js` | **SCSI** (ID 6 and 5, PCE drives 128 and 129). Blank disks need an Apple partition map and a driver: the page makes blank disks and the user initializes them in the Mac (Apple HD SC Setup 1.2.1 refuses PCE's disk, a patched 7.3.5 works; `NOTES.md`, findings 16-17). |
 | Snapshots | Heap dump (works for any PCE machine) | Same technique. Test it again for the Mac (disk files are outside the heap). |
 | Boot time | ~18 s emulated (floppy time-outs) | ~7 s to the "?" floppy, ~12.5 s to the Finder from a floppy |
 
@@ -45,8 +45,8 @@ Action: **Copy** (rename only), **Adapt** (keep the structure, change for the Ma
 
 | File | Action | Notes | Done |
 |---|---|---|---|
-| `core/st_glue.c` | Replace | `core/mac_glue.c` (phase 1). Floppy insert, eject, flush, modified, inserted: done (interface version 2). Hard disks and activity LEDs are still to add. | Partly |
-| `core/st_config.js` | Replace | `core/mac_config.js` (phase 1). | Yes |
+| `core/st_glue.c` | Replace | `core/mac_glue.c` (phase 1). Floppy insert, eject, flush, modified, inserted: done (interface version 2). SCSI hard disks with activity: done (`pce_mac_hd_*`, version 3). Floppy activity LEDs are still to add. | Partly |
+| `core/st_config.js` | Replace | `core/mac_config.js` (phase 1); `scsi: true` adds the SCSI controller (finding 17). | Yes |
 | `scripts/build-core.sh`, `build_dirs.sh` | Adapt | Done in phase 1. | Yes |
 | `scripts/serve.js` | Copy | Static server, no dependencies. With the first page. | Yes (never serves `roms/`; `tests/library/serve.test.js`) |
 | `scripts/make-dist.sh`, `dist.htaccess` | Adapt | With deployment. | |
@@ -82,7 +82,7 @@ Action: **Copy** (rename only), **Adapt** (keep the structure, change for the Ma
 
 | File | Action | Notes | Done |
 |---|---|---|---|
-| `automation/headless.js`, `automation/mcp_server.js`, `AUTOMATION.md` | Adapt | Same API shape; Mac screen, keys and media. | Yes: built on `PCE_MACApp` (not on the core directly); no joystick, hard disks or FAT12 building; HFS/MFS listing; the Mac's ejects (`AUTOMATION.md`) |
+| `automation/headless.js`, `automation/mcp_server.js`, `AUTOMATION.md` | Adapt | Same API shape; Mac screen, keys and media. | Yes: built on `PCE_MACApp` (not on the core directly); no joystick or FAT12 building; SCSI hard disks by SCSI ID; HFS/MFS listing; the Mac's ejects (`AUTOMATION.md`) |
 | `tests/automation/*` | Adapt | Need the ROM for most tests. | Yes: a fake ROM makes most tests run without the user's files |
 
 ### Remote sync and hard disks (phase 2, step 4)
@@ -90,7 +90,7 @@ Action: **Copy** (rename only), **Adapt** (keep the structure, change for the Ma
 | File | Action | Notes | Done |
 |---|---|---|---|
 | `web/js/app/remote_library.js`, `remote_workspace.js`, `remote_sync_ui.js`, `tests/library/remote_*` | Copy | WebDAV sync is generic. Change the folder names and the file types it accepts. | Yes (blob types `image`, `dc42`, `img`, `dsk`; the PRG blob test became a blob type test; identity file `.pce-mac-remote.json`) |
-| `web/js/core/hd_image.js`, `hd_library.js`, `web/js/app/harddisk_ui.js`, `hd_remote.js` | Replace / Adapt | SCSI instead of ACSI; no FAT16 builder. The library and the WebDAV button carry over. | |
+| `web/js/core/hd_image.js`, `hd_library.js`, `web/js/app/harddisk_ui.js`, `hd_remote.js` | Replace / Adapt | SCSI instead of ACSI; no FAT16 builder. The library and the WebDAV button carry over. | Yes: `hd_image.js` replaced by `mac_hd_image.js` (blank disks, partition map, HFS partitions; `tests/library/mac_hd_image.test.js`); `hd_library.js` (`pce_mac_hd_library`, up to 128 MB, units SCSI ID 6 and 5 without TOS's C:/D: rule), `harddisk_ui.js`, `hd_remote.js` with their tests (`hd_library`, `hd_remote`); in `mac_app.js`, the proxy, the worker, the page (hard-disk browser tests) and the automation (`mountHardDisk`, `createHardDisk`, `ejectHardDisk`, `readHardDisk`, `listFiles { hardDisk }`) |
 
 ### Input extras
 

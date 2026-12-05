@@ -1,7 +1,7 @@
 "use strict";
 // Headless automation for pce_MAC: the machine driven from Node, with no browser. It is the
 // page's own machine wrapper (web/js/core/mac_app.js) with the real WASM core, so floppies,
-// the Mac's ejects and snapshots behave as in the page. One grouped API (system, media,
+// the Mac's ejects, SCSI hard disks and snapshots behave as in the page. One grouped API (system, media,
 // input, debug, artifacts) serves the MCP server (mcp_server.js), scripts and tests.
 //
 // The machine only advances when a call asks for time (run, a key tap, typeText, click,
@@ -34,6 +34,7 @@ const API_VERSION = "1";
 const PCE_MACConfig = require(path.join(ROOT, "core", "mac_config.js"));
 const PCE_MACKeymap = require(path.join(ROOT, "web", "js", "core", "keymap.js"));
 const PCE_MACImage = require(path.join(ROOT, "web", "js", "core", "mac_image.js"));
+const PCE_MACHardDisk = require(path.join(ROOT, "web", "js", "core", "mac_hd_image.js"));
 const PCE_MACSnapshot = require(path.join(ROOT, "web", "js", "core", "snapshot_codec.js"));
 const PCE_MACRomLibrary = require(path.join(ROOT, "web", "js", "core", "rom_library.js"));
 
@@ -163,6 +164,12 @@ async function createHeadlessAutomation(options) {
   const waiting = [null, null];
   // Floppies the Mac ejected since the last boot: { drive, name, modified, bytes }.
   const ejected = [];
+  // SCSI hard disks by unit (0 = SCSI ID 6, 1 = SCSI ID 5): before the first boot they
+  // wait here; afterwards the machine has them. A disk given to a running machine waits for
+  // the next reset or boot (the Mac only looks for hard disks when it starts): its bytes are
+  // kept in hdNext until then (undefined = no change, null = take out).
+  const hdWaiting = [null, null];
+  const hdNext = [undefined, undefined];
   const pressed = new Set();         // PCE key names held down
   const log = [];
 
@@ -215,7 +222,7 @@ async function createHeadlessAutomation(options) {
 
   // ---- machine ----
 
-  async function startMachine(floppies) {
+  async function startMachine(floppies, hardDisks) {
     const MacApp = loadMacApp();
     if (app) app.dispose();
     app = null;
@@ -230,6 +237,19 @@ async function createHeadlessAutomation(options) {
     ejected.length = 0;
     floppies.forEach(function (f, d) {
       if (f && !app.mountFloppy(d, f.bytes, f.name).ok) throw fail("The machine did not accept the floppy " + f.name, "bad_image");
+    });
+    (hardDisks || [null, null]).forEach(function (h, u) {
+      if (h && !app.mountHardDisk(u, h.bytes, h.name).ok) throw fail("The machine did not accept the hard disk " + h.name, "bad_image");
+    });
+  }
+
+  // The hard disks the next machine gets: the current ones (with the Mac's writes), or the
+  // changes that wait for a restart.
+  function currentHardDisks() {
+    if (!app) return hdWaiting.slice();
+    return [0, 1].map(function (u) {
+      if (hdNext[u] !== undefined) return hdNext[u];
+      return app.flushHardDisk(u);
     });
   }
 
@@ -281,13 +301,17 @@ async function createHeadlessAutomation(options) {
         config = { ramKB: Number(a.ramKB) };
       }
       const floppies = currentFloppies();
+      const hardDisks = currentHardDisks();
       waiting[0] = waiting[1] = null;
-      await startMachine(floppies);
+      hdWaiting[0] = hdWaiting[1] = null;
+      hdNext[0] = hdNext[1] = undefined;
+      await startMachine(floppies, hardDisks);
       return system.getState();
     },
-    // The reset switch (RAM is kept).
+    // The reset switch (RAM is kept). Hard-disk changes waiting for a restart are applied.
     reset: function () {
       requireMachine().reset();
+      hdNext[0] = hdNext[1] = undefined;
       pressed.clear();
       return system.getState();
     },
@@ -300,7 +324,7 @@ async function createHeadlessAutomation(options) {
       return { advancedCycles: countersSync().clock - before, state: system.getState() };
     },
     getState: function () {
-      if (!app) return { booted: false, floppies: { internal: floppyInfo(0), external: floppyInfo(1) } };
+      if (!app) return { booted: false, floppies: { internal: floppyInfo(0), external: floppyInfo(1) }, hardDisks: { 6: hardDiskInfo(0), 5: hardDiskInfo(1) } };
       const c = countersSync();
       return {
         booted: true,
@@ -314,6 +338,7 @@ async function createHeadlessAutomation(options) {
         hash: app.getStateHash(),
         registers: registers(),
         floppies: { internal: floppyInfo(0), external: floppyInfo(1) },
+        hardDisks: { 6: hardDiskInfo(0), 5: hardDiskInfo(1) },
         ejected: ejected.map(function (f) { return { drive: driveName(f.drive), name: f.name, modified: f.modified }; }),
         keysDown: Array.from(pressed),
       };
@@ -328,6 +353,7 @@ async function createHeadlessAutomation(options) {
         fileSystems: ["HFS", "MFS"],
         ramKB: PCE_MACConfig.RAM_SIZES.slice(),
         drives: ["internal", "external"],
+        hardDisks: { scsiIds: [6, 5], maxMB: PCE_MACHardDisk.MAX_BYTES / (1024 * 1024) },
         clockHz: CLOCK_HZ,
         frameCycles: FRAME_CYCLES,
         deterministic: true,
@@ -337,6 +363,14 @@ async function createHeadlessAutomation(options) {
     // Recent lines the core printed.
     getLog: function () { return log.slice(); },
   };
+
+  function hardDiskImage(a) {
+    const bytes = readBinary(a, resolvePath);
+    if (!bytes) throw fail("Give path, base64 or bytes", "bad_arguments");
+    const problem = PCE_MACHardDisk.checkSize(bytes.length);
+    if (problem) throw fail(problem, "bad_image");
+    return bytes;
+  }
 
   // Called directly (not through the page's proxy), PCE_MACApp.getCounters returns the object.
   function countersSync() { return app.getCounters(); }
@@ -372,7 +406,43 @@ async function createHeadlessAutomation(options) {
     return { name: f.name, bytes: Buffer.from(f.bytes) };
   }
 
+  // SCSI ID 6 (unit 0, the default) or 5 (unit 1).
+  function parseScsiId(value) {
+    if (value === undefined) return 0;
+    const v = String(value);
+    if (v === "6") return 0;
+    if (v === "5") return 1;
+    throw fail("A hard disk is SCSI ID 6 or 5", "bad_arguments");
+  }
+
+  function scsiId(u) { return u === 1 ? 5 : 6; }
+
+  // { name, size, modified, pending } of a unit: what it holds now, and what waits for a restart.
+  function hardDiskInfo(u) {
+    if (!app) return hdWaiting[u] ? { name: hdWaiting[u].name, size: hdWaiting[u].bytes.length, modified: false, pending: null } : null;
+    const info = app.getHardDiskInfo(u);
+    if (!info.disk && !info.pending) return null;
+    return {
+      name: info.disk ? info.disk.name : null,
+      size: info.disk ? info.disk.size : 0,
+      modified: info.disk ? info.disk.modified : false,
+      pending: info.pending,
+    };
+  }
+
+  function hardDiskBytes(u) {
+    const h = app ? app.flushHardDisk(u) : hdWaiting[u];
+    if (!h) throw fail("No hard disk in SCSI ID " + scsiId(u), "no_hard_disk");
+    return { name: h.name, bytes: Buffer.from(h.bytes) };
+  }
+
   function openVolume(a) {
+    if (a && a.hardDisk !== undefined) {
+      const u = parseScsiId(a.hardDisk);
+      const volume = PCE_MACHardDisk.openVolume(new Uint8Array(hardDiskBytes(u).bytes), Number(a.volume) || 0);
+      if (!volume) throw fail("The hard disk in SCSI ID " + scsiId(u) + " has no HFS or MFS volume the reader can read (is it initialized?)", "no_filesystem");
+      return volume;
+    }
     const d = parseDrive(a && a.drive);
     const f = floppyBytes(d, a && a.ejected);
     const volume = PCE_MACImage.openVolume(f.bytes);
@@ -449,6 +519,8 @@ async function createHeadlessAutomation(options) {
       return { drive: driveName(d), name: f.name, size: f.bytes.length, sha256: sha256(f.bytes), bytes: a && a.out ? undefined : f.bytes };
     },
     // Lists a folder of the floppy's HFS or MFS volume: { drive, folder: "A:B" | "A/B", ejected }.
+    // With hardDisk: 6 | 5 it lists the hard disk's volume instead ({ volume: n } for the
+    // n-th HFS partition, default 0).
     listFiles: function (a) {
       const volume = openVolume(a);
       return {
@@ -461,6 +533,7 @@ async function createHeadlessAutomation(options) {
       };
     },
     // Reads a file: { drive, path: "Folder:File", fork: "data" | "resource", asText, ejected }.
+    // hardDisk and volume as in listFiles.
     // asText decodes Mac Roman and turns CR line ends into "\n".
     readFile: function (a) {
       const volume = openVolume(a);
@@ -476,6 +549,62 @@ async function createHeadlessAutomation(options) {
       return a.asText
         ? { name: entry.name, size: data.length, text: macText(data) }
         : { name: entry.name, size: data.length, bytes: data };
+    },
+
+    // ---- SCSI hard disks (SCSI ID 6 and 5) ----
+
+    // Puts a hard disk in a unit: { id: 6 | 5 (default 6), path | base64 | bytes, name }. A
+    // raw image of 512-byte blocks, up to 128 MB. Before the first boot, or before the
+    // machine has run, it is there at once; otherwise it waits for the next reset or boot
+    // (pending: true), because the Mac only looks for hard disks when it starts.
+    mountHardDisk: function (a) {
+      const u = parseScsiId(a && a.id);
+      const bytes = hardDiskImage(a);
+      const name = a.name || (a.path ? path.basename(a.path) : "harddisk_" + scsiId(u) + ".img");
+      if (!app) {
+        hdWaiting[u] = { name: name, bytes: new Uint8Array(bytes) };
+        return { id: scsiId(u), pending: false, hardDisk: hardDiskInfo(u) };
+      }
+      const r = app.mountHardDisk(u, bytes, name);
+      if (!r.ok) throw fail("The machine did not accept the hard disk " + name, "bad_image");
+      if (r.pending) hdNext[u] = { name: name, bytes: new Uint8Array(bytes) };
+      return { id: scsiId(u), pending: !!r.pending, hardDisk: hardDiskInfo(u) };
+    },
+    // A blank hard disk (all zeros): { sizeMB (1-128, default 20), name, id }. The Mac cannot
+    // use it until a disk setup program initializes it (implementation/NOTES.md, finding 16).
+    // With id it is mounted, otherwise returned.
+    createHardDisk: function (a) {
+      const o = a || {};
+      let bytes;
+      try { bytes = Buffer.from(PCE_MACHardDisk.create({ sizeMB: o.sizeMB === undefined ? 20 : Number(o.sizeMB) })); }
+      catch (err) { throw fail(err.message, "bad_arguments"); }
+      const name = o.name || "Hard disk.img";
+      if (o.id !== undefined) return media.mountHardDisk({ id: o.id, bytes: bytes, name: name });
+      return { size: bytes.length, bytes: bytes };
+    },
+    // Takes a hard disk out: { id }. On a machine that has run, it stays until the next reset
+    // or boot (pending: true).
+    ejectHardDisk: function (a) {
+      const u = parseScsiId(a && a.id);
+      if (!app) { const had = !!hdWaiting[u]; hdWaiting[u] = null; return { id: scsiId(u), ejected: had, pending: false }; }
+      if (!app.getHardDiskInfo(u).disk && hdNext[u] === undefined) return { id: scsiId(u), ejected: false, pending: false };
+      const r = app.unmountHardDisk(u);
+      if (r.pending) hdNext[u] = null;
+      return { id: scsiId(u), ejected: true, pending: !!r.pending };
+    },
+    // The image with the Mac's writes: { id, out }. Also what it holds (partition map,
+    // driver, volumes; see mac_hd_image.js describe).
+    readHardDisk: function (a) {
+      const u = parseScsiId(a && a.id);
+      const h = hardDiskBytes(u);
+      if (a && a.out) fs.writeFileSync(resolvePath(a.out), h.bytes);
+      const info = PCE_MACHardDisk.describe(new Uint8Array(h.bytes));
+      return {
+        id: scsiId(u), name: h.name, size: h.bytes.length, sha256: sha256(h.bytes),
+        state: info.state, driver: info.driver,
+        volumes: info.volumes.map(function (v) { return { name: v.name, kind: v.kind, start: v.start, count: v.count }; }),
+        bytes: a && a.out ? undefined : h.bytes,
+      };
     },
   };
 
@@ -649,8 +778,13 @@ async function createHeadlessAutomation(options) {
       return { samples: samples.length, rate: 22255, peak: peak, wav: a && a.out ? undefined : wav, path: a && a.out ? resolvePath(a.out) : undefined };
     },
     // A snapshot (memory and floppies) as .pcemacsnap bytes, the page's format.
+    // Not available while a hard disk is mounted (hard_disk_mounted).
     saveSnapshot: async function (a) {
-      const snap = requireMachine().saveSnapshot();
+      let snap;
+      try { snap = requireMachine().saveSnapshot(); } catch (err) {
+        if (err.name === "HardDiskMountedError") throw fail(err.message, "hard_disk_mounted");
+        throw err;
+      }
       const bytes = Buffer.from(await PCE_MACSnapshot.encode({ config: snap.config, romLabel: romName, memory: snap.memory, floppies: snap.floppies }));
       if (a && a.out) fs.writeFileSync(resolvePath(a.out), bytes);
       return { size: bytes.length, path: a && a.out ? resolvePath(a.out) : undefined, bytes: a && a.out ? undefined : bytes };
@@ -666,7 +800,9 @@ async function createHeadlessAutomation(options) {
       if (decoded.meta.romLabel && decoded.meta.romLabel !== romName) {
         throw fail("The snapshot needs the ROM \"" + decoded.meta.romLabel + "\" (booted with \"" + romName + "\")", "rom_mismatch");
       }
-      try { await m.loadSnapshot(decoded.snapshot); } catch (err) { throw fail(err.message, "bad_snapshot"); }
+      try { await m.loadSnapshot(decoded.snapshot); } catch (err) {
+        throw fail(err.message, err.name === "HardDiskMountedError" ? "hard_disk_mounted" : "bad_snapshot");
+      }
       config = Object.assign({}, decoded.snapshot.config);
       pressed.clear();
       return system.getState();

@@ -320,7 +320,7 @@
     });
     // Remote sync (WebDAV): the library's button in its title bar, and a badge on the
     // toolbar's library button.
-    PCE_MACRemoteSyncUI.init({
+    const remoteSync = PCE_MACRemoteSyncUI.init({
       app: { getDiskLibrary: function () { return library; } },
       panel: diskLibraryPanel,
       buttons: [btnDiskLibrary],
@@ -352,6 +352,23 @@
         updateStatus();
       },
     });
+
+    // SCSI hard disks: their own library (IndexedDB), the panel and the units SCSI ID 6 and
+    // ID 5. The remembered disks are attached before the machine starts (see boot below).
+    const hardDiskPanel = $("hardDiskPanel");
+    const btnHardDisks = $("btnHardDisks");
+    function setHardDiskPanelVisible(visible) {
+      hardDiskPanel.hidden = !visible;
+      btnHardDisks.classList.toggle("active", visible);
+      btnHardDisks.setAttribute("aria-pressed", String(visible));
+      btnHardDisks.title = visible ? "Hide the SCSI hard disks." : "Show the SCSI hard disks.";
+      requestAnimationFrame(resizeCrtCanvas);
+    }
+    btnHardDisks.addEventListener("click", function () { setHardDiskPanelVisible(hardDiskPanel.hidden); });
+    const hdLibrary = PCE_MACHardDiskLibrary.create();
+    window.PCE_MAC_HD_LIBRARY = hdLibrary;
+    const hdUi = PCE_MACHardDiskUI.init({ app: app, library: hdLibrary, panel: hardDiskPanel, remote: remoteSync || null });
+    window.PCE_MAC_HD_UI = hdUi;
     applyLayoutScheme(layoutScheme, false);
 
     // ---- screen sizing ----
@@ -841,6 +858,7 @@
     renderStatusLine(null);
     try {
       await app.ready;
+      await hdUi.restoreMounts().catch(function (err) { console.error("Hard disks unavailable:", err); });
       updateStatus();
       if (app.hasRom()) runPauseRequest("start", function () { return app.start(); });
     } catch (err) {

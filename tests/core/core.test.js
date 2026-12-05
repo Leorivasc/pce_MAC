@@ -4,7 +4,7 @@
 // Usage:  node tests/core/core.test.js [--only=<part of a test name>]
 // Prerequisite: scripts/build-core.sh
 //
-// Tests marked "needs the ROM" or "needs the System disk" use files the user supplies
+// Tests marked "needs the ROM", "needs the System disk" or "needs the hard disk" use files the user supplies
 // (Apple's copyright; see roms/user/README.md). Without them they are reported as
 // "not run" and do not count as passed. The other tests use a blank ROM (0xFF bytes):
 // the machine is built and clocked, but the CPU only takes exceptions.
@@ -44,7 +44,7 @@ function peak(samples) {
 
 test("the core reports its interface version", async function () {
   const core = await H.createCore();
-  assert.equal(core.version(), 2);
+  assert.equal(core.version(), 3);
 });
 
 test("the machine is created, and a second init on the same instance is refused", async function () {
@@ -393,6 +393,74 @@ test("disk: the Mac's own eject (Finder, Command-E) empties the drive and saves 
   assert.equal(core.diskFlush(0), 1);
 }, "disk");
 
+// ---- SCSI hard disks ----
+
+test("hard disks: attach and detach give their result codes, and a unit counts no writes at first", async function () {
+  const core = await H.createCore({ scsi: true });
+  core.writeFile("/disks/hd.img", new Uint8Array(1024 * 1024));
+
+  assert.equal(core.hdAttached(0), 0);
+  assert.equal(core.hdAttach(0, "/disks/hd.img"), 0);
+  assert.equal(core.hdAttached(0), 1);
+  assert.equal(core.hdAttached(1), 0);
+  assert.equal(core.hdWrites(0), 0);
+  assert.equal(core.hdAttach(2, "/disks/hd.img"), 1, "no such unit");
+  assert.equal(core.hdAttach(1, "/disks/missing.img"), 2, "no such file");
+  assert.equal(core.hdAttached(1), 0);
+  assert.equal(core.hdDetach(0), 0);
+  assert.equal(core.hdAttached(0), 0);
+  assert.equal(core.hdDetach(0), 0, "an empty unit is already detached");
+  assert.equal(core.hdDetach(5), 1);
+});
+
+test("hard disks: an attached disk is replaced by the next attach to the same unit", async function () {
+  const core = await H.createCore({ scsi: true });
+  core.writeFile("/disks/a.img", new Uint8Array(512 * 4));
+  core.writeFile("/disks/b.img", new Uint8Array(512 * 8));
+
+  assert.equal(core.hdAttach(1, "/disks/a.img"), 0);
+  assert.equal(core.hdAttach(1, "/disks/b.img"), 0);
+  assert.equal(core.hdAttached(1), 1);
+  assert.equal(core.hdAttached(0), 0);
+});
+
+test("hard disks: the Mac mounts a disk in SCSI ID 6 at start-up and writes to it", async function () {
+  const core = await H.createCore({ rom: romBytes(), floppies: [systemDisk()], scsi: true });
+  core.writeFile("/disks/hd0.img", fs.readFileSync(H.HARD_DISK));
+  assert.equal(core.hdAttach(0, "/disks/hd0.img"), 0);
+
+  assert.equal(core.stepFrames(FINDER_FRAME), 0);
+
+  assert.equal(core.volumes().length, 2, "the System floppy and the hard disk: " + core.volumes().join(", "));
+  assert.ok(core.hdWrites(0) > 0, "the Finder writes to the hard disk");
+  assert.equal(core.hdActivity() & 3, 3, "unit 0 was read and written");
+  assert.equal(core.hdActivity(), 0, "reading the activity clears it");
+  const file = core.readFile("/disks/hd0.img");
+  assert.equal(file.length, fs.statSync(H.HARD_DISK).size);
+  assert.notDeepEqual(file, fs.readFileSync(H.HARD_DISK), "the Mac's writes are in the file at once");
+}, "hd");
+
+test("hard disks: a disk in SCSI ID 5 is mounted too, and a detached unit is not seen", async function () {
+  const core = await H.createCore({ rom: romBytes(), floppies: [systemDisk()], scsi: true });
+  core.writeFile("/disks/hd0.img", fs.readFileSync(H.HARD_DISK));
+  assert.equal(core.hdAttach(1, "/disks/hd0.img"), 0);
+  assert.equal(core.hdAttach(0, "/disks/hd0.img"), 0);
+  assert.equal(core.hdDetach(0), 0);
+
+  assert.equal(core.stepFrames(FINDER_FRAME), 0);
+
+  assert.equal(core.volumes().length, 2, core.volumes().join(", "));
+  assert.ok(core.hdWrites(1) > 0);
+  assert.equal(core.hdWrites(0), 0);
+}, "hd");
+
+test("hard disks: with the SCSI controller and no disk the Mac mounts only the System floppy", async function () {
+  const core = await H.createCore({ rom: romBytes(), floppies: [systemDisk()], scsi: true });
+  assert.equal(core.stepFrames(FINDER_FRAME), 0);
+  assert.equal(core.volumes().length, 1, core.volumes().join(", "));
+  assert.equal(core.hdActivity(), 0);
+}, "disk");
+
 (async function main() {
   const only = process.argv.find(function (a) { return a.indexOf("--only=") === 0; });
   const filter = only ? only.slice(7) : null;
@@ -400,7 +468,8 @@ test("disk: the Mac's own eject (Finder, Command-E) empties the drive and saves 
   for (const t of tests) {
     if (filter && t.name.indexOf(filter) < 0) continue;
     const missing = (t.needs === "rom" && !H.ROM_FILE) ? "the Mac Plus ROM"
-      : (t.needs === "disk" && (!H.ROM_FILE || !H.SYSTEM_DISK)) ? "the ROM and the System disk" : null;
+      : (t.needs === "disk" && (!H.ROM_FILE || !H.SYSTEM_DISK)) ? "the ROM and the System disk"
+      : (t.needs === "hd" && (!H.ROM_FILE || !H.SYSTEM_DISK || !H.HARD_DISK)) ? "the ROM, the System disk and an initialized hard disk" : null;
     if (missing) {
       notRun++;
       console.log("NOT RUN - " + t.name + " (needs " + missing + "; see roms/user/README.md)");

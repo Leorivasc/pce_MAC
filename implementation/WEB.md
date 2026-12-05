@@ -11,10 +11,11 @@ library and snapshots (step 2, `LIBRARY.md`). Automation and the other panels co
 | `web/js/app/ui.js`, `web/js/app/pce_mac.js` | User interface (`PCE_MACUI.boot()`) and its entry point. |
 | `web/js/core/app_proxy.js` | `PCE_MACAppProxy`: the main-thread side of the machine (worker, audio, state mirror). |
 | `web/emulator_worker.js` | The worker: hosts `PCE_MACApp`. |
-| `web/js/core/mac_app.js` | `PCE_MACApp`: the machine (run loop, video, audio, input, floppies). Also runs in Node. |
+| `web/js/core/mac_app.js` | `PCE_MACApp`: the machine (run loop, video, audio, input, floppies, SCSI hard disks). Also runs in Node. |
 | `web/js/core/keymap.js` | Browser key codes -> PCE key names for the Mac Plus keyboard. |
 | `web/js/core/rom_library.js` | The user's ROMs in IndexedDB; `describe(bytes)` checks the size and names the ROM. |
 | `web/js/core/mac_image.js`, `disk_library.js`, `library_package.js`, `library_archive.js`, `snapshot_codec.js`; `web/js/app/disk_library_ui.js`, `snapshot_ui.js` | The floppy library, its panel, snapshots (`LIBRARY.md`). |
+| `web/js/core/mac_hd_image.js`, `hd_library.js`; `web/js/app/harddisk_ui.js`, `hd_remote.js` | SCSI hard disks: images, their library and panel, the server by hand (`LIBRARY.md`). |
 | `web/js/render/gl.js`, `software.js`, `shaders/*` | WebGL2 renderer with the monochrome CRT filter; Canvas 2D fallback. |
 | `web/js/audio/worklet.js` | The audio queue (AudioWorklet). |
 | `web/vendor/`, `web/assets/leds.png` | Font Awesome, fonts, the ROM LED (see `NOTICE.md`). |

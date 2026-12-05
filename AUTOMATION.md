@@ -59,19 +59,23 @@ returns its last bytes, with the Mac's changes.
 
 | Group | Action | Arguments → result |
 |---|---|---|
-| system | `boot` | `{ ramKB (1024, 2048, 2560, 4096), rom: {path\|base64\|bytes}, time }` → state. Starts a new machine; the floppies stay in their drives. |
-| | `reset` | The reset switch (RAM is kept). |
+| system | `boot` | `{ ramKB (1024, 2048, 2560, 4096), rom: {path\|base64\|bytes}, time }` → state. Starts a new machine; the floppies and hard disks stay (hard-disk changes that wait are applied). |
+| | `reset` | The reset switch (RAM is kept). Hard-disk changes that wait are applied. |
 | | `run` | a duration → `{ advancedCycles, state }` |
-| | `getState` | `{ booted, config, rom, clock, seconds, frame, video, hash, registers, floppies {internal, external}, ejected, keysDown }` |
-| | `getCapabilities` | machine, formats, file systems, RAM sizes, drives, the action list |
+| | `getState` | `{ booted, config, rom, clock, seconds, frame, video, hash, registers, floppies {internal, external}, hardDisks {6, 5}, ejected, keysDown }`. A hard disk is `{ name, size, modified, pending }`; `pending` is `{ action: "mount", name }` or `{ action: "unmount" }` while a change waits for a restart. |
+| | `getCapabilities` | machine, formats, file systems, RAM sizes, drives, hard disks (SCSI IDs, maximum size), the action list |
 | | `getLog` | the core's recent messages |
 | media | `mountFloppy` | `{ drive: "internal"\|"external", path\|base64\|bytes, name, force }`. DiskCopy 4.2 (`.image`, `.dc42`) and raw 400K/800K images (`.img`, `.dsk`); a raw image without an HFS or MFS volume gets a DiskCopy header (`converted: true`). Before boot the floppy waits for the boot. |
 | | `createBlankFloppy` | `{ drive, name, sizeKB: 800\|400 }`: an unformatted floppy (the Mac offers to initialize it); inserted if `drive` is given, else returned. |
 | | `ejectFloppy` | `{ drive, force }` (see above). |
 | | `flushFloppy` | `{ drive }`: the Mac's changes into the image now. |
 | | `readFloppy` | `{ drive, out, ejected }` → image bytes (or written to `out`) with `sha256`. |
-| | `listFiles` | `{ drive, folder: "A:B", ejected }` → `{ kind: "HFS"\|"MFS", label, entries }`; an entry has `name`, `isDir`, and `items` (folder) or `size`, `resourceSize`, `type`, `creator` (file). |
-| | `readFile` | `{ drive, path: "Folder:File", fork: "data"\|"resource", asText, ejected }`; `asText` decodes Mac Roman and turns CR into `\n`. Paths may use `:` or `/`. |
+| | `listFiles` | `{ drive, folder: "A:B", ejected }` (or `{ hardDisk: 6\|5, volume, folder }` for a hard disk's HFS partition; `volume` is its index, default 0) → `{ kind: "HFS"\|"MFS", label, entries }`; an entry has `name`, `isDir`, and `items` (folder) or `size`, `resourceSize`, `type`, `creator` (file). |
+| | `readFile` | `{ drive, path: "Folder:File", fork: "data"\|"resource", asText, ejected }` (or `hardDisk`, `volume` as in `listFiles`); `asText` decodes Mac Roman and turns CR into `\n`. Paths may use `:` or `/`. |
+| | `mountHardDisk` | `{ id: 6\|5 (default 6), path\|base64\|bytes, name }` → `{ id, pending, hardDisk }`. A raw image of 512-byte blocks, up to 128 MB. Before the machine has run it is there at once; otherwise it waits for `reset` or `boot` (`pending: true`): the Mac only looks for hard disks when it starts. |
+| | `createHardDisk` | `{ sizeMB (1-128, default 20), name, id }`: a blank disk (all zeros), mounted if `id` is given, else returned. The Mac cannot use it until a disk setup program initializes it (Apple's HD SC Setup 1.2.1 refuses PCE's disk, a patched HD SC Setup 7.3.5 works; `implementation/NOTES.md`, finding 16). |
+| | `ejectHardDisk` | `{ id }` → `{ id, ejected, pending }`; waits for a restart like `mountHardDisk`. |
+| | `readHardDisk` | `{ id, out }` → image bytes (or written to `out`), `sha256`, and what it holds: `state` (`blank`, `partitioned`, `volume`, `unknown`), `driver`, `volumes` (`name`, `kind`, `start`, `count` in blocks). |
 | input | `key` | `{ key, action: "tap"\|"press"\|"release", modifiers: ["Command", "Shift", "Option"], hold, after }`. A key is a `KeyboardEvent.code` (`"KeyA"`, `"Enter"`), a PCE name (`"AltLeft"`), or `Command`, `Option`, `Shift`. |
 | | `typeText` | `{ text, hold, gap }` (US layout; Shift is handled; a character that cannot be typed is refused before anything is typed) |
 | | `mouse` | `{ dx, dy, button, after }` relative; the Mac has one button. |
@@ -85,10 +89,11 @@ returns its last bytes, with the Mac's changes.
 | | `runUntilStable` | `{ stableFrames, maxFrames, minDarkPercent }`: waits for a still screen (the gray desktop is 50 % dark). The screen is black and still for a moment after power-on, and the "?" blinks: for the start-up, `run` a number of frames instead. |
 | artifacts | `captureScreenshot` | `{ out }` → PNG, `width`, `height`, `sha256`, `darkPixelPercent` |
 | | `captureAudio` | a duration (default 1 s), `{ out }` → WAV (22 255 Hz, mono), `samples`, `peak` |
-| | `saveSnapshot`, `loadSnapshot` | `.pcemacsnap` bytes, the page's format. A snapshot needs the ROM it was taken with (`rom_mismatch`). |
+| | `saveSnapshot`, `loadSnapshot` | `.pcemacsnap` bytes, the page's format. A snapshot needs the ROM it was taken with (`rom_mismatch`). Refused while a hard disk is mounted or waits to be (`hard_disk_mounted`). |
 
 Errors are exceptions with a `code` (`not_booted`, `no_rom`, `bad_rom`, `bad_arguments`,
-`bad_image`, `no_floppy`, `drive_in_use`, `no_filesystem`, `not_found`, `path_denied`,
+`bad_image`, `no_floppy`, `no_hard_disk`, `drive_in_use`, `no_filesystem`,
+`hard_disk_mounted`, `not_found`, `path_denied`,
 `rom_mismatch`, `bad_snapshot`, `core_missing`, `core_mismatch`, ...).
 
 ## MCP
@@ -122,4 +127,4 @@ Registering it in a client (for example Claude Code, `.mcp.json` at the project 
 
 Driving the page that is open in a browser (the MCP server runs its own headless
 machine), breakpoints and single-stepping (PCE has a debugger the glue does not export),
-writing files into a floppy's HFS volume, SCSI hard disks, an absolute mouse position.
+writing files into the HFS volume of a floppy or a hard disk, an absolute mouse position.

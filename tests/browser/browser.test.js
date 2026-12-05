@@ -10,9 +10,9 @@
 // cannot be read from the main thread, so tests read it with
 // PCE_MAC_APP.captureScreenshot().
 //
-// There is no free Mac ROM. Tests marked "needs the ROM" / "needs the System disk" give
-// the page the user's files from roms/user/ through the file pickers (as a user does)
-// and print NOT RUN without them. The other tests use a fake 128 KB ROM with an unknown
+// There is no free Mac ROM. Tests marked "needs the ROM" / "needs the System disk" /
+// "needs the hard disk" give the page the user's files from roms/user/ (through the file
+// pickers, as a user does, or through the hard-disk library) and print NOT RUN without them. The other tests use a fake 128 KB ROM with an unknown
 // checksum: the page accepts it and the CPU runs a loop forever, so nothing is drawn.
 
 const assert = require("node:assert/strict");
@@ -815,6 +815,233 @@ test("library: the Mac's own eject takes the floppy out of the library's drive a
   await page.close();
 }, "disk");
 
+// ---- SCSI hard disks ----
+
+const HD_LIST = "PCE_MAC_HD_LIBRARY.list().then(function(l){return l.map(function(d){return d.name;});})";
+function hdItemButton(name, cls) {
+  return "Array.from(document.querySelectorAll('#hardDiskPanel .hd-item')).filter(function(li){return li.querySelector('.hd-item-name').textContent===" + JSON.stringify(name) + ";})[0].querySelector('." + cls + "')";
+}
+function bytesExpr(bytes) { return "Uint8Array.from(atob('" + Buffer.from(bytes).toString("base64") + "'),function(c){return c.charCodeAt(0);})"; }
+function userHardDisk() { return fs.readFileSync(H.HARD_DISK); }
+const REFUSED = "function(p){ return p.then(function(){ return 'accepted'; }, function(e){ return e.message; }); }";
+
+test("hard disks: a disk mounted on the running machine waits for a restart, then it is attached", async function () {
+  const page = await openPage();
+  await loadRom(page, FAKE_ROM);
+
+  const r = await page.evaluate("PCE_MAC_APP.mountHardDisk(0, new Uint8Array(1024 * 1024), 'web.img')");
+
+  assert.deepEqual(r, { ok: true, pending: true });
+  assert.deepEqual(await page.evaluate("PCE_MAC_APP.getHardDiskInfo(0)"), { disk: null, pending: { action: "mount", name: "web.img" } });
+  await page.evaluate("PCE_MAC_APP.powerCycle()");
+  await page.waitFor("PCE_MAC_APP.getHardDiskInfo(0).disk !== null", 10000, "disk applied");
+  assert.deepEqual(await page.evaluate("PCE_MAC_APP.getHardDiskInfo(0)"), { disk: { name: "web.img", size: 1024 * 1024, modified: false, writes: 0 }, pending: null });
+  await noPageErrors(page);
+  await page.close();
+});
+
+test("hard disks: flushHardDisk returns the image, and an unmounted disk is handed back at the restart", async function () {
+  const page = await openPage();
+  await loadRom(page, FAKE_ROM);
+  await page.evaluate("PCE_MAC_APP.mountHardDisk(1, new Uint8Array(4096).fill(0x42), 'back.img').then(function(){ return PCE_MAC_APP.reset(); })");
+  await page.waitFor("PCE_MAC_APP.getHardDiskInfo(1).disk !== null", 10000, "disk applied");
+  const flushed = await page.evaluate("PCE_MAC_APP.flushHardDisk(1).then(function(h){ return { name: h.name, size: h.bytes.length, head: Array.from(h.bytes.subarray(0, 2)) }; })");
+  assert.deepEqual(flushed, { name: "back.img", size: 4096, head: [0x42, 0x42] });
+
+  await page.evaluate("window.__released = []; PCE_MAC_APP.onHardDiskReleased(function(e){ window.__released.push({ unit: e.unit, name: e.name, size: e.bytes.length }); }); true");
+  assert.deepEqual(await page.evaluate("PCE_MAC_APP.unmountHardDisk(1)"), { ok: true, pending: true });
+  assert.deepEqual(await page.evaluate("PCE_MAC_APP.getHardDiskInfo(1).pending"), { action: "unmount" });
+  await page.evaluate("PCE_MAC_APP.reset()");
+  await page.waitFor("window.__released.length === 1", 10000, "released event");
+  assert.deepEqual(await page.evaluate("window.__released[0]"), { unit: 1, name: "back.img", size: 4096 });
+  assert.deepEqual(await page.evaluate("PCE_MAC_APP.getHardDiskInfo(1)"), { disk: null, pending: null });
+  await page.close();
+});
+
+test("hard disks: snapshots are refused while a hard disk is mounted or about to be", async function () {
+  const page = await openPage();
+  await loadRom(page, FAKE_ROM);
+  await page.evaluate("PCE_MAC_APP.saveSnapshot().then(function(s){ window.__snap = s; return true; })");
+  await page.evaluate("PCE_MAC_APP.mountHardDisk(0, new Uint8Array(1024), 'snap.img')");
+
+  assert.match(await page.evaluate("(" + REFUSED + ")(PCE_MAC_APP.saveSnapshot())"), /hard disk is mounted/, "pending mount");
+  await page.evaluate("PCE_MAC_APP.reset()");
+  await page.waitFor("PCE_MAC_APP.getHardDiskInfo(0).disk !== null", 10000, "disk applied");
+  assert.match(await page.evaluate("(" + REFUSED + ")(PCE_MAC_APP.saveSnapshot())"), /hard disk is mounted/, "mounted");
+  const hash = await page.evaluate("PCE_MAC_APP.pause().then(function(){ return PCE_MAC_APP.getStateHash(); })");
+  assert.match(await page.evaluate("(" + REFUSED + ")(PCE_MAC_APP.loadSnapshot(window.__snap))"), /hard disk is mounted/, "loading too");
+  assert.equal(await page.evaluate("PCE_MAC_APP.getStateHash()"), hash, "the refused load left the machine alone");
+  await page.close();
+});
+
+test("the hard-disk panel: a blank disk is created, mounting asks to restart, and either unit can be used", async function () {
+  const page = await openPage();
+  await loadRom(page, FAKE_ROM);
+  await page.evaluate("__click('btnHardDisks')");
+  assert.equal(await page.evaluate("document.getElementById('hardDiskPanel').hidden"), false);
+  await page.evaluate("(function(){var p=document.getElementById('hardDiskPanel');p.querySelector('.hd-new-name').value='Work.img';p.querySelector('.hd-size').value='20';p.querySelector('.hd-create').click();return true;})()");
+  await page.waitFor(hdItemButton("Work.img", "hd-mount-6") + " !== undefined", 5000, "the disk is listed");
+  assert.deepEqual(await page.evaluate(HD_LIST), ["Work.img"]);
+  assert.equal(await page.evaluate("PCE_MAC_HD_LIBRARY.list().then(function(l){return l[0].size;})"), 20 * 1024 * 1024);
+  assert.match(await page.evaluate("document.querySelector('#hardDiskPanel .hd-status').textContent"), /blank\). Mount it and initialize it in the Mac/);
+  assert.equal(await page.evaluate(hdItemButton("Work.img", "hd-mount-5") + ".disabled"), false, "SCSI ID 5 is offered with ID 6 empty");
+
+  await page.evaluate(hdItemButton("Work.img", "hd-mount-5") + ".click()");
+  await page.waitFor("document.querySelector('#hardDiskPanel .hd-restart-dialog').open", 5000, "the restart dialog");
+  assert.deepEqual(await page.evaluate("PCE_MAC_APP.getHardDiskInfo(1).pending"), { action: "mount", name: "Work.img" });
+  assert.match(await page.evaluate("document.querySelector('#hardDiskPanel .hd-restart-text').textContent"), /SCSI ID 5 when the machine restarts/);
+  await page.evaluate("document.querySelector('#hardDiskPanel .hd-restart-now').click()");
+  await page.waitFor("PCE_MAC_APP.getHardDiskInfo(1).disk && PCE_MAC_APP.getHardDiskInfo(1).disk.name === 'Work.img'", 15000, "ID 5 after the restart");
+  assert.equal(await page.evaluate("document.querySelector('#hardDiskPanel .hd-restart-dialog').open"), false);
+  assert.equal(await page.evaluate("document.querySelector('#hardDiskPanel .hd-unit[data-unit=\"1\"] .hd-unit-name').textContent"), "Work.img");
+  assert.equal(await page.evaluate(hdItemButton("Work.img", "hd-mount-6") + ".disabled"), true, "one disk is not in both units");
+
+  // Later leaves the change waiting; the unit can be emptied (no order between the units).
+  await page.evaluate("document.querySelector('#hardDiskPanel .hd-unit[data-unit=\"1\"] .hd-unmount').click()");
+  await page.waitFor("document.querySelector('#hardDiskPanel .hd-restart-dialog').open", 5000, "the restart dialog again");
+  await page.evaluate("document.querySelector('#hardDiskPanel .hd-restart-later').click()");
+  await page.waitFor("PCE_MAC_APP.getHardDiskInfo(1).pending !== null", 5000, "waits");
+  assert.deepEqual(await page.evaluate("PCE_MAC_APP.getHardDiskInfo(1).pending"), { action: "unmount" });
+  assert.match(await page.evaluate("document.querySelector('#hardDiskPanel .hd-unit[data-unit=\"1\"] .hd-unit-meta').textContent"), /removed after a restart/);
+
+  // The snapshot panel explains why it cannot save.
+  await page.evaluate("__click('btnSnapshots')");
+  await page.evaluate("document.querySelector('#snapshotPanel .snapshot-save-btn').click()");
+  await page.waitFor("/hard disk/.test(document.querySelector('#snapshotPanel .snapshot-status').textContent)", 5000, "snapshot refused");
+  await noPageErrors(page);
+  await page.close();
+});
+
+test("the hard-disk panel: an upload that is not a Mac hard disk is kept, with a note on why the Mac cannot use it", async function () {
+  const page = await openPage();
+  await page.evaluate("__click('romNoticeClose')");
+  await page.evaluate("__click('btnHardDisks')");
+  await page.evaluate("(function(){var b=new Uint8Array(4096).fill(0x5a);var dt=new DataTransfer();dt.items.add(new File([b],'Odd.img'));" +
+    "var i=document.querySelector('#hardDiskPanel .hd-upload-input');i.files=dt.files;i.dispatchEvent(new Event('change'));return true;})()");
+  await page.waitFor("/Added Odd.img/.test(document.querySelector('#hardDiskPanel .hd-status').textContent)", 5000, "added");
+  assert.equal(await page.evaluate("document.querySelector('#hardDiskPanel .hd-status').textContent"), "Added Odd.img; it does not look like a Mac hard disk.");
+  await page.evaluate("(function(){var dt=new DataTransfer();dt.items.add(new File([new Uint8Array(1000)],'Bad.img'));" +
+    "var i=document.querySelector('#hardDiskPanel .hd-upload-input');i.files=dt.files;i.dispatchEvent(new Event('change'));return true;})()");
+  await page.waitFor("/multiple of 512 bytes/.test(document.querySelector('#hardDiskPanel .hd-status').textContent)", 5000, "refused");
+  assert.deepEqual(await page.evaluate(HD_LIST), ["Odd.img"]);
+  await page.close();
+});
+
+test("hard disks in both units come back after a reload, attached before the machine starts", async function () {
+  const page = await openPage();
+  await loadRom(page, FAKE_ROM);
+  await page.evaluate("(async function(){var L=PCE_MAC_HD_LIBRARY;var a=await L.add('Keep 6.img',new Uint8Array(2048));var b=await L.add('Keep 5.img',new Uint8Array(4096));" +
+    "await PCE_MAC_HD_UI.mount(0,a.id);await PCE_MAC_HD_UI.mount(1,b.id);return true;})()");
+  assert.deepEqual(await page.evaluate("PCE_MAC_HD_LIBRARY.getMounts().then(function(m){return m.map(Boolean);})"), [true, true]);
+  await page.sleep(300);                       // let IndexedDB finish
+  await page.close(true);
+
+  const again = await openPage();
+  await again.waitFor("PCE_MAC_APP.getHardDiskInfo(0).disk !== null && PCE_MAC_APP.getHardDiskInfo(1).disk !== null", 15000, "both back");
+  assert.deepEqual(await again.evaluate("[PCE_MAC_APP.getHardDiskInfo(0).disk.name, PCE_MAC_APP.getHardDiskInfo(1).disk.name, PCE_MAC_APP.getHardDiskInfo(0).pending, PCE_MAC_APP.getHardDiskInfo(1).pending]"),
+    ["Keep 6.img", "Keep 5.img", null, null], "attached at once, no restart pending");
+  await again.close();
+});
+
+test("the SCSI ID 6 light shows the Mac reading its disk at start-up and goes off; ID 5 stays dark", async function () {
+  const page = await openPage();
+  const led = function (u) { return "document.querySelector('#hardDiskPanel .hd-led[data-unit=\"" + u + "\"]')"; };
+  await page.evaluate("window.__hda=[];PCE_MAC_APP.onHardDiskActivity(function(a){window.__hda.push(a.unit+a.operation);});" +
+    "window.__lit5=false;new MutationObserver(function(){if(" + led(1) + ".classList.contains('active'))window.__lit5=true;}).observe(" + led(1) + ",{attributes:true});true");
+  assert.equal(await page.evaluate(led(0) + ".className"), "disklib-mounted-activity hd-led", "dark before any disk");
+  await page.evaluate("PCE_MAC_HD_LIBRARY.add('HD20.img', " + bytesExpr(userHardDisk()) + ").then(function(d){ return PCE_MAC_HD_UI.mount(0, d.id); })");
+
+  await loadRom(page, romBytes());
+
+  await page.waitFor(led(0) + ".classList.contains('active') && " + led(0) + ".classList.contains('disklib-activity-read')", 15000, "ID 6 light reading");
+  assert.equal(await page.evaluate(led(0) + ".title"), "Reading");
+  await page.waitFor("!" + led(0) + ".classList.contains('active')", 15000, "the light goes off once the Mac stops reading");
+  assert.equal(await page.evaluate("window.__hda.indexOf('0read') >= 0"), true, "the proxy reported reads on unit 0");
+  assert.equal(await page.evaluate("window.__hda.some(function(a){return a.charAt(0)==='1';})"), false, "nothing on unit 1");
+  assert.equal(await page.evaluate("window.__lit5"), false, "the ID 5 light never lit");
+  await noPageErrors(page);
+  await page.close();
+}, "hd");
+
+test("hard disks: the Finder's writes to the hard disk are saved in the library once the Mac is quiet", async function () {
+  const page = await openPage();
+  await page.evaluate("PCE_MAC_HD_LIBRARY.add('HD20.img', " + bytesExpr(userHardDisk()) + ").then(function(d){ window.__hid = d.id; window.__saved = d.savedAt; return PCE_MAC_HD_UI.mount(0, d.id); })");
+
+  await bootToFinder(page);
+
+  await page.waitFor("PCE_MAC_HD_LIBRARY.get(window.__hid).then(function(r){ return r.savedAt > window.__saved; })", 20000, "saved in the library");
+  await page.waitFor("PCE_MAC_APP.getHardDiskInfo(0).disk.modified === false", 10000, "nothing left unsaved");
+  const changed = await page.evaluate("PCE_MAC_HD_LIBRARY.get(window.__hid).then(function(r){ var o=" + bytesExpr(userHardDisk()) + "; for (var i=0;i<o.length;i++) if (o[i]!==r.bytes[i]) return true; return false; })");
+  assert.equal(changed, true, "the stored bytes are the Mac's");
+  await noPageErrors(page);
+  await page.close();
+}, "hd");
+
+test("hard disks go to the server by hand, ask before overwriting, and come back as a new disk", async function () {
+  const { startServer } = require("../library/remote_test_support.js");
+  const crypto = require("node:crypto");
+  const remote = await startServer({ cors: true });
+  const page = await openPage();
+  const SHA = function (expr) {
+    return "Promise.resolve(" + expr + ").then(function(b){return crypto.subtle.digest('SHA-256',b);})" +
+      ".then(function(h){return Array.from(new Uint8Array(h)).map(function(x){return x.toString(16).padStart(2,'0');}).join('');})";
+  };
+  const serverSha = function () { return crypto.createHash("sha256").update(remote.files.get("harddisks/Work.img").body).digest("hex"); };
+  const status = "document.querySelector('#hardDiskPanel .hd-status').textContent";
+  try {
+    await page.evaluate("__click('romNoticeClose')");
+    await page.evaluate("__click('btnHardDisks')");
+    await page.evaluate("(function(){var p=document.getElementById('hardDiskPanel');p.querySelector('.hd-new-name').value='Work.img';p.querySelector('.hd-size').value='20';p.querySelector('.hd-create').click();return true;})()");
+    await page.waitFor(hdItemButton("Work.img", "hd-to-server") + " !== undefined", 5000, "the disk is listed");
+    assert.deepEqual(await page.evaluate("[document.querySelector('#hardDiskPanel .hd-from-server').disabled, " + hdItemButton("Work.img", "hd-to-server") + ".disabled]"),
+      [true, true], "no server buttons before remote sync is connected");
+
+    await page.evaluate("document.querySelector('.disklib-remote-btn').click()");
+    await page.evaluate("(function(){var d=document.querySelector('.remoteSyncDialog');" +
+      "function set(c,v){var e=d.querySelector(c);e.value=v;e.dispatchEvent(new Event('input'));}" +
+      "set('.remote-url','" + remote.url + "');set('.remote-user','leo');set('.remote-password','secret');" +
+      "d.querySelector('.remote-connect').click();return true;})()");
+    await page.waitFor("!document.querySelector('#hardDiskPanel .hd-from-server').disabled && !" + hdItemButton("Work.img", "hd-to-server") + ".disabled", 15000, "server buttons enabled once connected");
+
+    // A new upload creates harddisks/Work.img with the library's bytes.
+    await page.evaluate(hdItemButton("Work.img", "hd-to-server") + ".click()");
+    await page.waitFor(status + " === 'Uploaded Work.img on the server.'", 15000, "uploaded");
+    const id = "PCE_MAC_HD_LIBRARY.list().then(function(l){return l.filter(function(d){return d.name==='Work.img';})[0].id;})";
+    const librarySha = SHA(id + ".then(function(i){return PCE_MAC_HD_LIBRARY.get(i);}).then(function(r){return r.bytes;})");
+    assert.equal(serverSha(), await page.evaluate(librarySha));
+
+    // Same name again: the user is asked; No leaves the server alone.
+    const puts = remote.stats.puts;
+    await page.evaluate("window.confirm=function(m){window.__asked=m;return false;};" + hdItemButton("Work.img", "hd-to-server") + ".click()");
+    await page.waitFor(status + " === 'Not uploaded: the server keeps its Work.img.'", 15000, "declined");
+    assert.match(await page.evaluate("window.__asked"), /already has Work\.img \(20 MB,/);
+    assert.equal(remote.stats.puts, puts, "nothing was written");
+
+    // The disk changes in the library; Yes replaces the server's copy.
+    await page.evaluate(id + ".then(function(i){return PCE_MAC_HD_LIBRARY.get(i).then(function(r){var b=new Uint8Array(r.bytes);b[b.length-1]=0x5a;return PCE_MAC_HD_LIBRARY.save(i,b);});})");
+    await page.evaluate("window.confirm=function(){return true;};" + hdItemButton("Work.img", "hd-to-server") + ".click()");
+    await page.waitFor(status + " === 'Replaced Work.img on the server.'", 15000, "replaced");
+    assert.equal(remote.files.get("harddisks/Work.img").body[20 * 1024 * 1024 - 1], 0x5a);
+    assert.equal(serverSha(), await page.evaluate(librarySha));
+
+    // From server lists the folder; adding the disk makes a new library disk with its bytes.
+    await page.evaluate("document.querySelector('#hardDiskPanel .hd-from-server').click()");
+    await page.waitFor("document.querySelector('#hardDiskPanel .hd-server-dialog').open", 15000, "the server dialog");
+    assert.deepEqual(await page.evaluate("Array.from(document.querySelectorAll('#hardDiskPanel .hd-server-item')).map(function(li){return [li.querySelector('.hd-item-name').textContent, li.querySelector('.hd-item-meta').textContent.split('  |  ')[0]];})"),
+      [["Work.img", "20 MB"]]);
+    await page.evaluate("document.querySelector('#hardDiskPanel .hd-server-item .hd-server-add').click()");
+    await page.waitFor(status + " === 'Added Work (2).img from the server.'", 15000, "added from the server");
+    assert.equal(await page.evaluate("document.querySelector('#hardDiskPanel .hd-server-dialog').open"), false);
+    assert.deepEqual(await page.evaluate(HD_LIST), ["Work (2).img", "Work.img"]);
+    const copySha = SHA("PCE_MAC_HD_LIBRARY.list().then(function(l){return PCE_MAC_HD_LIBRARY.get(l.filter(function(d){return d.name==='Work (2).img';})[0].id);}).then(function(r){return r.bytes;})");
+    assert.equal(await page.evaluate(copySha), serverSha());
+    await noPageErrors(page);
+  } finally {
+    await page.close();
+    remote.server.close();
+  }
+});
+
 (async function main() {
   const only = process.argv.find(function (a) { return a.indexOf("--only=") === 0; });
   const filter = only ? only.slice(7) : null;
@@ -826,7 +1053,8 @@ test("library: the Mac's own eject takes the floppy out of the library's drive a
     for (const t of tests) {
       if (filter && t.name.indexOf(filter) < 0) continue;
       const missing = (t.needs === "rom" && !H.ROM_FILE) ? "the Mac Plus ROM"
-        : (t.needs === "disk" && (!H.ROM_FILE || !H.SYSTEM_DISK)) ? "the ROM and the System disk" : null;
+        : (t.needs === "disk" && (!H.ROM_FILE || !H.SYSTEM_DISK)) ? "the ROM and the System disk"
+        : (t.needs === "hd" && (!H.ROM_FILE || !H.SYSTEM_DISK || !H.HARD_DISK)) ? "the ROM, the System disk and an initialized hard disk" : null;
       if (missing) {
         notRun++;
         console.log("NOT RUN - " + t.name + " (needs " + missing + "; see roms/user/README.md)");

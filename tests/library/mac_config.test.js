@@ -76,6 +76,18 @@ test("a hard disk is SCSI ID 6 on PCE drive 128", function () {
   assert.match(sections(text, "disk")[0], /drive = 128\n  type = "auto"\n  file = "\/disks\/hd0.img"/);
 });
 
+test("scsi: true adds the SCSI controller with no device and no disk section", function () {
+  const text = MacConfig.build({ romFile: "/r", scsi: true });
+  assert.deepEqual(sections(text, "scsi"), ["scsi {\n}"]);
+  assert.equal(sections(text, "disk").length, 0);
+});
+
+test("scsi: true with a hard disk gives one SCSI section, the one of the hard disk", function () {
+  const text = MacConfig.build({ romFile: "/r", scsi: true, hardDisk: "/disks/hd0.img" });
+  assert.equal(sections(text, "scsi").length, 1);
+  assert.match(sections(text, "scsi")[0], /id = 6\n    drive = 128/);
+});
+
 test("the parameter RAM file has a default and can be changed", function () {
   assert.match(sections(MacConfig.build({ romFile: "/r" }), "rtc")[0], /file = "\/mac\/pram.dat"/);
   assert.match(sections(MacConfig.build({ romFile: "/r", pramFile: "/p.dat" }), "rtc")[0], /file = "\/p.dat"/);

@@ -7,7 +7,8 @@
 //
 // Most tests use a fake 128 KB ROM (its CPU loops forever: nothing is drawn) so they run
 // everywhere. Tests marked "needs the ROM" / "needs the System disk" use the user's files
-// (roms/user/README.md) and print NOT RUN without them.
+// (roms/user/README.md) and print NOT RUN without them; "needs the hard disk" also needs an
+// initialized hard disk (roms/user/hd20-blank.img).
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -53,7 +54,7 @@ function countText(bytes, text) { return Buffer.from(bytes).toString("latin1").s
 
 test("before boot the state says so; boot without a ROM and without the default one is refused", async function () {
   const auto = await createHeadlessAutomation({ defaultRom: null });
-  assert.deepEqual(auto.api.system.getState(), { booted: false, floppies: { internal: null, external: null } });
+  assert.deepEqual(auto.api.system.getState(), { booted: false, floppies: { internal: null, external: null }, hardDisks: { 6: null, 5: null } });
   await assert.rejects(auto.api.system.boot(), function (err) { return err.code === "no_rom" && /not part of pce_MAC/.test(err.message); });
   assert.throws(function () { auto.api.system.run({ frames: 1 }); }, function (err) { return err.code === "not_booted"; });
 });
@@ -246,6 +247,123 @@ test("the Finder: a new folder, then the Mac's own eject; the ejected floppy hol
   assert.ok(api.media.listFiles({ ejected: true }).entries.some(function (e) { return e.name === "Empty Folder"; }));
 }, "disk");
 
+// ---- SCSI hard disks ----
+
+// A disk with an Apple partition map: the map, a driver partition (empty here) and an HFS
+// partition from block 96 that holds `volume`.
+function partitionedDisk(volume) {
+  const blocks = 96 + volume.length / 512;
+  const b = Buffer.alloc(blocks * 512);
+  b.write("ER", 0, "latin1"); b.writeUInt16BE(512, 2); b.writeUInt32BE(blocks, 4);
+  [["Apple_partition_map", "Apple", 1, 63], ["Apple_Driver43", "Macintosh", 64, 32], ["Apple_HFS", "MacOS", 96, volume.length / 512]]
+    .forEach(function (e, i) {
+      const o = (i + 1) * 512;
+      b.write("PM", o, "latin1"); b.writeUInt32BE(3, o + 4); b.writeUInt32BE(e[2], o + 8); b.writeUInt32BE(e[3], o + 12);
+      b.write(e[1], o + 16, "latin1"); b.write(e[0], o + 48, "latin1");
+    });
+  Buffer.from(volume).copy(b, 96 * 512);
+  return b;
+}
+
+test("hard disks: before boot a disk waits under its SCSI ID and goes in at boot", async function () {
+  const auto = await createHeadlessAutomation({ defaultRom: null });
+  const api = auto.api;
+
+  const r = api.media.mountHardDisk({ id: 5, bytes: Buffer.alloc(4096), name: "Five.img" });
+
+  assert.deepEqual(r, { id: 5, pending: false, hardDisk: { name: "Five.img", size: 4096, modified: false, pending: null } });
+  assert.deepEqual(api.system.getState().hardDisks, { 6: null, 5: { name: "Five.img", size: 4096, modified: false, pending: null } });
+  await api.system.boot({ rom: { base64: FAKE_ROM.toString("base64") } });
+  assert.deepEqual(api.system.getState().hardDisks, { 6: null, 5: { name: "Five.img", size: 4096, modified: false, pending: null } });
+  auto.dispose();
+});
+
+test("hard disks: on a machine that has run, mount and eject wait for reset; the disks stay across a new boot", async function () {
+  const auto = await fakeMachine();
+  const api = auto.api;
+  api.system.run({ frames: 2 });
+
+  assert.equal(api.media.mountHardDisk({ bytes: Buffer.alloc(2048), name: "Six.img" }).pending, true);
+  assert.deepEqual(api.system.getState().hardDisks[6], { name: null, size: 0, modified: false, pending: { action: "mount", name: "Six.img" } });
+  await api.system.boot();
+  assert.deepEqual(api.system.getState().hardDisks[6], { name: "Six.img", size: 2048, modified: false, pending: null }, "a boot applies it");
+
+  api.system.run({ frames: 2 });
+  assert.deepEqual(api.media.ejectHardDisk({ id: 6 }), { id: 6, ejected: true, pending: true });
+  assert.equal(api.system.getState().hardDisks[6].name, "Six.img");
+  api.system.reset();
+  assert.equal(api.system.getState().hardDisks[6], null, "a reset applies it");
+  assert.deepEqual(api.media.ejectHardDisk({ id: 6 }), { id: 6, ejected: false, pending: false });
+  auto.dispose();
+});
+
+test("hard disks: bad SCSI IDs and image sizes are refused; createHardDisk makes a blank disk", async function () {
+  const auto = await fakeMachine();
+  const api = auto.api;
+
+  assert.throws(function () { api.media.mountHardDisk({ id: 4, bytes: Buffer.alloc(1024) }); }, function (e) { return e.code === "bad_arguments"; });
+  assert.throws(function () { api.media.mountHardDisk({ bytes: Buffer.alloc(1000) }); }, function (e) { return e.code === "bad_image" && /multiple of 512/.test(e.message); });
+  assert.throws(function () { api.media.mountHardDisk({}); }, function (e) { return e.code === "bad_arguments"; });
+  assert.throws(function () { api.media.createHardDisk({ sizeMB: 0 }); }, function (e) { return e.code === "bad_arguments"; });
+  const blank = api.media.createHardDisk({ sizeMB: 2 });
+  assert.equal(blank.size, 2 * 1024 * 1024);
+  const mounted = api.media.createHardDisk({ sizeMB: 1, id: 6, name: "New.img" });
+  assert.deepEqual(mounted.hardDisk, { name: "New.img", size: 1024 * 1024, modified: false, pending: null });
+  const read = api.media.readHardDisk({ id: 6 });
+  assert.deepEqual([read.name, read.size, read.state, read.driver, read.volumes], ["New.img", 1024 * 1024, "blank", false, []]);
+  assert.throws(function () { api.media.readHardDisk({ id: 5 }); }, function (e) { return e.code === "no_hard_disk"; });
+  assert.throws(function () { api.media.listFiles({ hardDisk: 6 }); }, function (e) { return e.code === "no_filesystem" && /initialized/.test(e.message); });
+  auto.dispose();
+});
+
+test("hard disks: the HFS partition of a hard disk is listed and read like a floppy", async function () {
+  const auto = await fakeMachine();
+  const api = auto.api;
+  api.media.mountHardDisk({ id: 6, bytes: partitionedDisk(sampleHfs()), name: "Parts.img" });
+
+  const info = api.media.readHardDisk({ id: 6 });
+  const list = api.media.listFiles({ hardDisk: 6 });
+  const file = api.media.readFile({ hardDisk: 6, path: "Read Me", asText: true });
+
+  assert.deepEqual([info.state, info.driver, info.volumes], ["partitioned", true, [{ name: "Auto Disk", kind: "HFS", start: 96, count: 1600 }]]);
+  assert.deepEqual(list.entries.map(function (e) { return e.name; }), ["Docs", "Read Me"]);
+  assert.equal(list.label, "Auto Disk");
+  assert.equal(file.text, "line one\nline two\n");
+  assert.deepEqual(Array.from(api.media.readFile({ hardDisk: 6, path: "Docs:Tool", fork: "resource" }).bytes), [9, 9]);
+  assert.throws(function () { api.media.listFiles({ hardDisk: 6, volume: 1 }); }, function (e) { return e.code === "no_filesystem"; });
+  auto.dispose();
+});
+
+test("hard disks: snapshots are refused while a hard disk is mounted (hard_disk_mounted)", async function () {
+  const auto = await fakeMachine();
+  const api = auto.api;
+  const snap = await api.artifacts.saveSnapshot();
+  api.media.mountHardDisk({ bytes: Buffer.alloc(1024) });
+
+  await assert.rejects(api.artifacts.saveSnapshot(), function (e) { return e.code === "hard_disk_mounted"; });
+  await assert.rejects(api.artifacts.loadSnapshot({ bytes: snap.bytes }), function (e) { return e.code === "hard_disk_mounted"; });
+  auto.dispose();
+});
+
+test("hard disks: the Mac mounts an initialized disk at start-up and the Finder writes to it", async function () {
+  const auto = await createHeadlessAutomation();
+  const api = auto.api;
+  api.media.mountFloppy({ path: H.SYSTEM_DISK });
+  api.media.mountHardDisk({ path: H.HARD_DISK });
+  await api.system.boot();
+
+  api.system.run({ frames: 1300 });
+
+  const state = api.system.getState().hardDisks[6];
+  assert.equal(state.modified, true, "the Finder wrote to it");
+  const info = api.media.readHardDisk({ id: 6 });
+  assert.deepEqual([info.state, info.driver, info.volumes.length], ["partitioned", true, 1]);
+  assert.notEqual(info.sha256, require("node:crypto").createHash("sha256").update(fs.readFileSync(H.HARD_DISK)).digest("hex"));
+  assert.equal(api.system.getState().hardDisks[6].modified, false, "reading it saved the changes");
+  assert.ok(api.media.listFiles({ hardDisk: 6 }).entries.length >= 1);
+  auto.dispose();
+}, "hd");
+
 (async function main() {
   const only = process.argv.find(function (a) { return a.indexOf("--only=") === 0; });
   const filter = only ? only.slice(7) : null;
@@ -253,7 +371,8 @@ test("the Finder: a new folder, then the Mac's own eject; the ejected floppy hol
   for (const t of tests) {
     if (filter && t.name.indexOf(filter) < 0) continue;
     const missing = (t.needs === "rom" && !H.ROM_FILE) ? "the Mac Plus ROM"
-      : (t.needs === "disk" && (!H.ROM_FILE || !H.SYSTEM_DISK)) ? "the ROM and the System disk" : null;
+      : (t.needs === "disk" && (!H.ROM_FILE || !H.SYSTEM_DISK)) ? "the ROM and the System disk"
+      : (t.needs === "hd" && (!H.ROM_FILE || !H.SYSTEM_DISK || !H.HARD_DISK)) ? "the ROM, the System disk and an initialized hard disk" : null;
     if (missing) {
       notRun++;
       console.log("NOT RUN - " + t.name + " (needs " + missing + "; see roms/user/README.md)");

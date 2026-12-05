@@ -15,6 +15,8 @@ the library does not know the emulator, so most of it is unchanged.
 | `web/js/core/mac_image.js` (`PCE_MACImage`) | DiskCopy 4.2 and raw images: checksums, blank floppies, conversion of uploads, verification. |
 | `web/js/app/disk_library_ui.js` (`PCE_MACDiskLibraryUI`) | The panel. |
 | `web/js/core/snapshot_codec.js` (`PCE_MACSnapshot`), `web/js/app/snapshot_ui.js` (`PCE_MACSnapshotUI`, IndexedDB `pce_mac_snapshots`) | Snapshot files (`.pcemacsnap`) and the snapshot panel. |
+| `web/js/core/mac_hd_image.js` (`PCE_MACHardDisk`) | SCSI hard-disk images: blank disks, the Apple partition map, HFS partitions (read with `PCE_MACImage`). |
+| `web/js/core/hd_library.js` (`PCE_MACHardDiskLibrary`, IndexedDB `pce_mac_hd_library`), `web/js/app/harddisk_ui.js` (`PCE_MACHardDiskUI`), `web/js/app/hd_remote.js` (`PCE_MACHardDiskRemote`) | The hard-disk library (one copy per disk, no revisions; the disks in SCSI ID 6 and 5), its panel, and disks on the WebDAV server by hand (folder `harddisks/`). See `NOTES.md`, finding 17. |
 
 ## What changed from pce_ST
 

@@ -5,7 +5,9 @@
 //     romFile:  "/mac/mac-plus.rom",       // required: the 128 KB Mac Plus ROM (user supplied)
 //     ramKB:    4096,                      // 1024, 2048, 2560 or 4096
 //     floppies: ["/disks/fd1.image", null] // internal and external drive (IWM), null = empty
-//     hardDisk: null,                      // SCSI ID 6
+//     hardDisk: null,                      // SCSI ID 6 (with its disk section)
+//     scsi:     false,                     // true: the SCSI controller without disks; the glue
+//                                          // attaches them at run time (pce_mac_hd_attach)
 //     pramFile: "/mac/pram.dat"            // parameter RAM (created on first save)
 //   })
 (function (root, factory) {
@@ -28,6 +30,7 @@
       ramKB: 4096,
       floppies: [null, null],
       hardDisk: null,
+      scsi: false,
       pramFile: "/mac/pram.dat"
     }, options || {});
 
@@ -62,6 +65,8 @@
       const file = o.floppies[d - 1] || null;
       if (file) lines.push("disk {", "  drive = " + d, '  type = "auto"', "  file = " + quote(file), "  optional = 0", "}");
     }
+
+    if (o.scsi && !o.hardDisk) lines.push("scsi {", "}");
 
     if (o.hardDisk) {
       lines.push(

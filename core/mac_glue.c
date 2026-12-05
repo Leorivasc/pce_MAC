@@ -26,10 +26,12 @@
 #include <arch/macplus/msg.h>
 #include <arch/macplus/iwm.h>
 #include <arch/macplus/iwm-io.h>
+#include <arch/macplus/scsi.h>
 
 #include <cpu/e68000/e68000.h>
 #include <devices/memory.h>
 #include <drivers/block/block.h>
+#include <drivers/block/blkraw.h>
 #include <drivers/sound/sound.h>
 #include <drivers/video/terminal.h>
 #include <lib/log.h>
@@ -41,7 +43,7 @@
 
 
 /* Version of this interface. It changes when a function is added or changes. */
-#define GLUE_VERSION 2
+#define GLUE_VERSION 3
 
 /* Safety limit for pce_mac_step_frame: two frames' worth of clocks (130 240 each). */
 #define GLUE_GUARD_CYCLES 300000ULL
@@ -622,6 +624,136 @@ int pce_mac_disk_inserted (unsigned drive)
 	drv = glue_drive (drive);
 
 	return ((drv != NULL) && drv->disk_inserted);
+}
+
+
+/*
+ * SCSI hard disks. Unit 0 is SCSI ID 6 and unit 1 is SCSI ID 5 (PCE's disks 128 and
+ * 129). The image is a raw file of 512-byte blocks; PCE writes every block to the
+ * file as soon as the Mac writes it (blkraw.c), so JS reads the file itself and
+ * nothing needs saving. The Mac only looks for SCSI disks when it starts: attach or
+ * detach, then reset. An ID without a disk does not answer the Mac's selection
+ * (scsi.c), so a detached unit is not seen.
+ *
+ * pce_mac_hd_writes counts the Mac's write commands since the disk was attached, so JS
+ * can tell that the disk changed (link step: --wrap=dsk_write_lba, see build-core.sh).
+ *
+ * pce_mac_hd_activity returns the units read or written since the last call and
+ * clears them, for the page's lights (bit unit * 2 = read, unit * 2 + 1 = write).
+ * Reads are seen through --wrap=dsk_read_lba. Floppies (disks 1 and 2) are not
+ * counted.
+ */
+#define GLUE_HD_UNITS 2
+
+static const unsigned glue_hd_id[GLUE_HD_UNITS] = { 6, 5 };
+static unsigned long  glue_hd_writes[GLUE_HD_UNITS];
+static unsigned       glue_hd_activity = 0;
+
+int __real_dsk_write_lba (disk_t *dsk, const void *buf, uint32_t i, uint32_t n);
+int __real_dsk_read_lba (disk_t *dsk, void *buf, uint32_t i, uint32_t n);
+
+int __wrap_dsk_write_lba (disk_t *dsk, const void *buf, uint32_t i, uint32_t n)
+{
+	unsigned d;
+	int      r;
+
+	r = __real_dsk_write_lba (dsk, buf, i, n);
+	d = dsk_get_drive (dsk);
+
+	if ((r == 0) && (d >= 128) && (d < 128 + GLUE_HD_UNITS)) {
+		glue_hd_writes[d - 128] += 1;
+		glue_hd_activity |= 2U << ((d - 128) * 2);
+	}
+
+	return (r);
+}
+
+int __wrap_dsk_read_lba (disk_t *dsk, void *buf, uint32_t i, uint32_t n)
+{
+	unsigned d;
+
+	d = dsk_get_drive (dsk);
+
+	if ((d >= 128) && (d < 128 + GLUE_HD_UNITS)) {
+		glue_hd_activity |= 1U << ((d - 128) * 2);
+	}
+
+	return (__real_dsk_read_lba (dsk, buf, i, n));
+}
+
+EMSCRIPTEN_KEEPALIVE
+unsigned pce_mac_hd_activity (void)
+{
+	unsigned a = glue_hd_activity;
+
+	glue_hd_activity = 0;
+	return (a);
+}
+
+/* 0 = ok, 1 = no such unit (or no machine), 2 = the image cannot be opened, 3 = PCE refused the disk. */
+EMSCRIPTEN_KEEPALIVE
+int pce_mac_hd_attach (unsigned unit, const char *path)
+{
+	disk_t *dsk, *old;
+
+	if ((par_sim == NULL) || (unit >= GLUE_HD_UNITS)) {
+		return (1);
+	}
+
+	if ((dsk = dsk_img_open (path, 0, 0)) == NULL) {
+		return (2);
+	}
+
+	if ((old = dsks_get_disk (par_sim->dsks, 128 + unit)) != NULL) {
+		dsks_rmv_disk (par_sim->dsks, old);
+		dsk_del (old);
+	}
+
+	dsk_set_drive (dsk, 128 + unit);
+
+	if (dsks_add_disk (par_sim->dsks, dsk)) {
+		dsk_del (dsk);
+		return (3);
+	}
+
+	mac_scsi_set_drive (&par_sim->scsi, glue_hd_id[unit], 128 + unit);
+
+	glue_hd_writes[unit] = 0;
+
+	return (0);
+}
+
+/* Closes the image (the file stays in JS's file system). 0 = detached or already empty. */
+EMSCRIPTEN_KEEPALIVE
+int pce_mac_hd_detach (unsigned unit)
+{
+	disk_t *dsk;
+
+	if ((par_sim == NULL) || (unit >= GLUE_HD_UNITS)) {
+		return (1);
+	}
+
+	if ((dsk = dsks_get_disk (par_sim->dsks, 128 + unit)) != NULL) {
+		dsks_rmv_disk (par_sim->dsks, dsk);
+		dsk_del (dsk);
+	}
+
+	glue_hd_writes[unit] = 0;
+
+	return (0);
+}
+
+/* 1 if the unit holds a disk. */
+EMSCRIPTEN_KEEPALIVE
+int pce_mac_hd_attached (unsigned unit)
+{
+	return ((par_sim != NULL) && (unit < GLUE_HD_UNITS) && (dsks_get_disk (par_sim->dsks, 128 + unit) != NULL));
+}
+
+EMSCRIPTEN_KEEPALIVE
+unsigned long pce_mac_hd_writes (unsigned unit)
+{
+	return ((unit < GLUE_HD_UNITS) ? glue_hd_writes[unit] : 0);
 }
 
 

@@ -65,6 +65,7 @@ self.onmessage = async function (ev) {
           onEvent: function (event) {
             const transfers = [];
             if (event.type === "floppyEjected") collectTransfers(event.floppy, transfers);
+            if (event.type === "hardDiskReleased") collectTransfers(event.hardDisk, transfers);
             post({ type: "event", event: event }, transfers);
           },
         });

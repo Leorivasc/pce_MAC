@@ -51,7 +51,32 @@ These were the open questions of phase 1.
 5. **ROMs:** accept the Mac Plus and the Mac 512Ke ROMs (both 128 KB).
 6. **System software:** the page does not say where to get it. The user finds it. This
    can be noted later.
+7. **Other Mac models: the ROM chooses the machine** (decided 2026-12-05, for a step after
+   phase 2, step 4). PCE emulates `mac-128k`, `mac-512k`, `mac-plus`, `mac-se` and
+   `mac-classic`. Each ROM fits one model, so there is no model selector: the page (and
+   `system.boot` in the automation) identifies a loaded ROM by its checksum (the first 4
+   bytes) and size, and starts the matching model. The ROM list in the top bar is in
+   practice the machine selector. The RAM list shows the sizes of that model (for example
+   128 KB and 512 KB for the 128K/512K, 1-4 MB for Plus, SE and Classic); a RAM size the
+   new model does not have becomes the nearest one. A ROM with an unknown checksum gets
+   the model its size suggests and is shown as unknown. Snapshots already need their ROM,
+   so they keep their model too. Checksums to confirm with the real ROMs (from memory):
+
+   | Size | Checksum | Model |
+   |---|---|---|
+   | 64 KB | `28BA61CE`, `28BA4E50` | Mac 128K, Mac 512K |
+   | 128 KB | `4D1EEEE1`, `4D1EEAE1`, `4D1F8172` | Mac Plus / 512Ke (checked: `4D1F8172`) |
+   | 256 KB | `B2E362A8`, `B306E171` | Mac SE, Mac SE FDHD |
+   | 512 KB | `A49F9914` | Mac Classic |
+
+   Cost: the 128K/512K are the Plus's hardware in PCE (64 KB ROMs, small RAM sizes; the
+   user has the 128K bundle's MFS floppies to test with). The SE and the Classic use ADB
+   for the keyboard and mouse and need their own tests with their ROM and System.
 
 ## Open questions
 
-(none now)
+- **SCSI hard disks (phase 2, step 4):** waiting for test material from the user: a
+  formatted Mac hard-disk image, or a floppy with "HD SC Setup" (Disk Tools, or the
+  System Tools of System 6). The user's floppies (System 3.2 set, the 128K bundle, Excel,
+  Word) have neither; their "Hard Disk 20" tools are for the HD20 (floppy port), which
+  PCE does not emulate.

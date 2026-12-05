@@ -9,7 +9,7 @@ the library does not know the emulator, so most of it is unchanged.
 
 | File | Role |
 |---|---|
-| `web/js/core/disk_library.js` (`PCE_MACDiskLibrary`, IndexedDB `pce_mac_disk_library`) | Entries, revisions, folders, trash, mounts, save-back of the Mac's changes, packages, tombstones and metadata (for remote sync, later). |
+| `web/js/core/disk_library.js` (`PCE_MACDiskLibrary`, IndexedDB `pce_mac_disk_library`) | Entries, revisions, folders, trash, mounts, save-back of the Mac's changes, packages, tombstones and metadata (for remote sync). |
 | `web/js/core/library_package.js` (`PCE_MACLibraryPackage`) | The package: `library.json` (format `pce-mac-library-export`, schema 1) and content-addressed blobs. Extension `.pcemac`. |
 | `web/js/core/library_archive.js` (`PCE_MACLibraryArchive`) | ZIP (stored) codec of the package, no dependencies. |
 | `web/js/core/mac_image.js` (`PCE_MACImage`) | DiskCopy 4.2 and raw images: checksums, blank floppies, conversion of uploads, verification. |
@@ -37,8 +37,7 @@ the library does not know the emulator, so most of it is unchanged.
   otherwise), and downloads of the data fork and of the resource fork (`name.rsrc`).
 - **Not ported (FAT12 only in pce_ST):** building a floppy from loose files or a folder, and
   adding files to a floppy. Writing files into HFS is a later step of its own.
-- **Not ported yet:** the drive activity LEDs (the core does not report IWM activity yet),
-  remote sync buttons (step 4).
+- **Not ported yet:** the drive activity LEDs (the core does not report IWM activity yet).
 - The archive contract fixture (`tests/library/fixtures/library_archive_contract.hex`) was
   made again with Mac names, after checking that the ported writer gives pce_ST's fixture
   byte for byte from pce_ST's inputs.
@@ -70,6 +69,19 @@ the library does not know the emulator, so most of it is unchanged.
 - **Snapshots:** the core module's memory (17 MB) and the floppies in the drives. A
   snapshot needs the ROM it was taken with (by name). After a restore no library entry is
   in a drive (the snapshot's own floppies are).
+
+## Remote sync (WebDAV)
+
+Ported from pce_ST unchanged except names (`PCE_MACRemoteWorkspace`, `PCE_MACRemoteLibrary`,
+`PCE_MACRemoteSyncUI`; identity file `.pce-mac-remote.json`, format `pce-mac-remote`;
+workspace file `workspace.pcemac`; settings in `localStorage` `pce_mac.remoteWorkspace.v1`).
+Two scopes: the floppies in the drives (one `workspace.pcemac`) or the whole library
+(`library.json` plus content-addressed `blobs/<sha256>.<type>`, incremental, with
+tombstones for deletions). Blob types are the image extensions; when a blob is missing under
+the type the manifest names, the other types are tried (an entry renamed from `.img` to
+`.image` keeps revisions stored as `.img`). The library panel's title bar has the sync
+button (LED) and the settings button. Tests: `tests/library/remote_*.test.js` against a
+mock WebDAV server (`remote_test_support.js`), and one browser test.
 
 ## Tests
 

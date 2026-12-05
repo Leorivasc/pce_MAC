@@ -26,7 +26,13 @@ names are all in English. Conversations about the project may be in any language
   **Step 2d** (2026-12-05): an HFS and MFS reader in `mac_image.js` and the panel's
   contents view (finding 14). Step 2 is done. **Step 3, automation** (2026-12-05):
   `automation/headless.js` and `automation/mcp_server.js` on top of `PCE_MACApp`
-  (finding 15; `AUTOMATION.md`). Next: step 4.
+  (finding 15; `AUTOMATION.md`). **Step 4** in progress: remote sync (WebDAV) is done
+  (`LIBRARY.md`); SCSI hard disks wait for test material from the user
+  (`REQUIREMENTS.md`, "Open questions"); then the on-screen keyboard and deployment.
+- **After phase 2:** other Mac models, chosen by the ROM (`REQUIREMENTS.md`, decision 7).
+- The HFS/MFS reader read and verified 16 real floppies of the user (10 MFS: the 128K
+  bundle and System 3.2 installation disks; 6 HFS: System Tools, Excel, Word) without an
+  error (2026-12-05; none of them is in the repository).
 
 ## How the project started (2026-12-05)
 
@@ -61,8 +67,8 @@ WSL (see `README.md`).
 scripts/build-core.sh                         # ~25 s under WSL -> build/out/
 node tests/core/core.test.js                  # 31 tests, ~15 s (11 need roms/user/)
 node tests/core/mac_app.test.js               # 18 tests, ~5 s (3 need roms/user/)
-for t in mac_config build_script serve keymap rom_library mac_image library_archive library_package disk_library snapshot_codec; do node tests/library/$t.test.js || break; done
-node tests/browser/browser.test.js            # 34 tests, ~2 min, Chrome (9 need roms/user/)
+for t in mac_config build_script serve keymap rom_library mac_image library_archive library_package disk_library snapshot_codec remote_workspace remote_library remote_library_metadata remote_library_tombstones remote_library_blob_types; do node tests/library/$t.test.js || break; done
+node tests/browser/browser.test.js            # 35 tests, ~2 min, Chrome (9 need roms/user/)
 node tests/automation/headless.test.js        # 15 tests, ~5 s (2 need roms/user/)
 node tests/automation/mcp.test.js             # MCP server over stdio
 node tests/core/core.test.js --only=Finder    # one test

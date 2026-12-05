@@ -89,7 +89,7 @@ Action: **Copy** (rename only), **Adapt** (keep the structure, change for the Ma
 
 | File | Action | Notes | Done |
 |---|---|---|---|
-| `web/js/app/remote_library.js`, `remote_workspace.js`, `remote_sync_ui.js`, `tests/library/remote_*` | Copy | WebDAV sync is generic. Change the folder names and the file types it accepts. | |
+| `web/js/app/remote_library.js`, `remote_workspace.js`, `remote_sync_ui.js`, `tests/library/remote_*` | Copy | WebDAV sync is generic. Change the folder names and the file types it accepts. | Yes (blob types `image`, `dc42`, `img`, `dsk`; the PRG blob test became a blob type test; identity file `.pce-mac-remote.json`) |
 | `web/js/core/hd_image.js`, `hd_library.js`, `web/js/app/harddisk_ui.js`, `hd_remote.js` | Replace / Adapt | SCSI instead of ACSI; no FAT16 builder. The library and the WebDAV button carry over. | |
 
 ### Input extras

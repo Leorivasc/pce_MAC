@@ -624,6 +624,44 @@ test("library: a library exported as a package is imported again through the pan
   await page.close();
 });
 
+// ---- remote sync (WebDAV) ----
+
+test("remote sync: the panel connects to a WebDAV server and uploads the library", async function () {
+  const { startServer } = require("../library/remote_test_support.js");
+  const remote = await startServer({ cors: true });
+  const page = await openPage();
+  try {
+    await page.evaluate("__click('romNoticeClose')");
+    assert.equal(await page.evaluate("document.querySelector('.disklib-remote-label').textContent"), "Configure");
+    await page.evaluate(uploadFiles([{ name: "Remote.image", bytes: blankImage("Remote") }]));
+    await page.waitFor(LIBRARY_NAMES + " === 'Remote.image'", 10000, "entry");
+    await page.evaluate("document.querySelector('.disklib-remote-btn').click()");
+    assert.equal(await page.evaluate("document.querySelector('.remoteSyncDialog').open"), true, "the connection dialog opens");
+    await page.evaluate("(function(){var d=document.querySelector('.remoteSyncDialog');" +
+      "function set(c,v){var e=d.querySelector(c);e.value=v;e.dispatchEvent(new Event('input'));}" +
+      "set('.remote-url','" + remote.url + "');set('.remote-user','leo');set('.remote-password','secret');" +
+      "var sc=d.querySelector('.remote-scope');sc.value='library';sc.dispatchEvent(new Event('change'));" +
+      "d.querySelector('.remote-connect').click();return true;})()");
+    await page.waitFor("document.querySelector('.disklib-remote-label').textContent === 'Sync'", 15000, "connected");
+    // The first sync happens on connect; wait for the manifest to appear on the server.
+    let found = false;
+    for (let i = 0; i < 30 && !found; i++) { found = remote.files.has("library.json"); if (!found) await page.sleep(500); }
+    if (!found) {
+      await page.evaluate("document.querySelector('.disklib-remote-btn').click()");
+      for (let i = 0; i < 30 && !found; i++) { found = remote.files.has("library.json"); if (!found) await page.sleep(500); }
+    }
+    assert.ok(found, "library.json reached the server");
+    const manifest = JSON.parse(remote.files.get("library.json").body.toString());
+    assert.equal(manifest.format, "pce-mac-library-export");
+    assert.ok(manifest.library.some(function (e) { return e.name === "Remote.image"; }), "the floppy is in the remote manifest");
+    assert.ok(Array.from(remote.files.keys()).some(function (n) { return /^blobs\/[0-9a-f]{64}\.image$/.test(n); }), "its content is a blob");
+    assert.ok(remote.files.has(".pce-mac-remote.json"), "the identity file");
+  } finally {
+    await page.close();
+    remote.server.close();
+  }
+});
+
 // ---- snapshots ----
 
 test("the snapshot panel saves and restores the whole machine (quick slot and file); another ROM's snapshot is refused", async function () {

@@ -43,10 +43,10 @@ a Windows drive the build works in `~/.cache/pce_mac_build/` and copies the core
 |---|---|---|
 | Core in Node (31 tests) | `node tests/core/core.test.js` | ~15 s |
 | Machine wrapper in Node (18 tests) | `node tests/core/mac_app.test.js` | ~5 s |
-| Library (10 files) | `for t in mac_config build_script serve keymap rom_library mac_image library_archive library_package disk_library snapshot_codec; do node tests/library/$t.test.js \|\| exit 1; done` | seconds |
+| Library (15 files) | `for t in mac_config build_script serve keymap rom_library mac_image library_archive library_package disk_library snapshot_codec remote_workspace remote_library remote_library_metadata remote_library_tombstones remote_library_blob_types; do node tests/library/$t.test.js \|\| exit 1; done` | seconds |
 | Automation API (15 tests) | `node tests/automation/headless.test.js` | ~5 s |
 | MCP server | `node tests/automation/mcp.test.js` | ~3 s |
-| Page in real Chrome (34 tests) | `node tests/browser/browser.test.js` | ~2 min |
+| Page in real Chrome (35 tests) | `node tests/browser/browser.test.js` | ~2 min |
 
 - **One test:** `--only=<part of its name>`, for example
   `node tests/core/core.test.js --only="Finder"`.

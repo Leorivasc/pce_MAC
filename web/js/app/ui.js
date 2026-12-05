@@ -318,6 +318,13 @@
       panel: diskLibraryPanel,
       button: btnDiskLibrary,
     });
+    // Remote sync (WebDAV): the library's button in its title bar, and a badge on the
+    // toolbar's library button.
+    PCE_MACRemoteSyncUI.init({
+      app: { getDiskLibrary: function () { return library; } },
+      panel: diskLibraryPanel,
+      buttons: [btnDiskLibrary],
+    });
     // The panel's own click handler toggles the panel; this one (registered after it)
     // follows the result.
     btnDiskLibrary.addEventListener("click", function () { setLibraryPanelVisible(!diskLibraryPanel.hidden); });

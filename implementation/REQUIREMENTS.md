@@ -75,8 +75,7 @@ These were the open questions of phase 1.
 
 ## Open questions
 
-- **SCSI hard disks (phase 2, step 4):** waiting for test material from the user: a
-  formatted Mac hard-disk image, or a floppy with "HD SC Setup" (Disk Tools, or the
-  System Tools of System 6). The user's floppies (System 3.2 set, the 128K bundle, Excel,
-  Word) have neither; their "Hard Disk 20" tools are for the HD20 (floppy port), which
-  PCE does not emulate.
+- **SCSI hard disks (phase 2, step 4):** test material found (2026-12-05), see
+  `NOTES.md` finding 16. Apple HD SC Setup 1.2.1 does not accept PCE's disk; the
+  patched HD SC Setup 7.3.5 initializes it. The user keeps a formatted 20 MB image in
+  `roms/user/` (it holds Apple's driver, so it is never committed).

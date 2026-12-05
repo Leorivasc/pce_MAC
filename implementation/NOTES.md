@@ -293,6 +293,29 @@ now refused.
 - `runUntilStable` is not a good way to wait for the start-up: the screen is black and still
   for a while after power-on, and the "?" blinks. Run a number of frames instead.
 
+### 16. Initializing a SCSI hard disk (2026-12-05; experiment, no project code yet)
+
+- The core already attaches a disk at SCSI ID 6 (`mac_config.js`, `hardDisk`). A raw image
+  of zeros (20 MB) loads with `type = "auto"` (40960 blocks, CHS 40/16/63).
+- **Apple HD SC Setup 1.2.1** (a bootable DiskCopy floppy, it carries its own System) does
+  not accept PCE's disk: "Drive selection failed. Unable to locate a suitable drive". Other
+  inquiry names (`vendor`/`product` in the `scsi.device` section: `SEAGATE ST225N`,
+  `QUANTUM P40S`) do not change this. The cause was not found (PCE's SCSI debug messages
+  need `-DDEBUG_SCSI`, and `scsi.c` then needs `-Wno-implicit-function-declaration`).
+- **HD SC Setup 7.3.5 (patched to accept any SCSI drive)**, run from a second floppy under
+  the System of the 1.2.1 floppy, sees "SCSI Device: 6", initializes it and mounts it in
+  the Finder. The result: block 0 `ER`, a partition map (`Apple_partition_map` 1-63,
+  `Apple_Driver43` 64-95, `Apple_HFS` 96-40927, `Apple_Free`). The HFS reader
+  (`openVolume`) reads the partition; `verify` refuses it today because it accepts only
+  floppy sizes.
+- The patched application came as a StuffIt 5 file with only a resource fork. `unar -k
+  visible` writes that fork as an **AppleDouble** file (82-byte header): take entry 2. It
+  was put on an 800K HFS floppy with `hfsutils` (`hformat`, `hcopy -m` with a MacBinary II
+  file). These are host tools for the experiment, not project dependencies.
+- The formatted image holds Apple's driver, so it stays in `roms/user/` (never in the
+  repository or in fixtures). Tests that need it are "needs the hard disk" and print
+  `NOT RUN` without it.
+
 ### Building on a Windows drive
 
 Inherited from pce_ST (its finding 38). On one development machine (Windows 11, WSL 2, the

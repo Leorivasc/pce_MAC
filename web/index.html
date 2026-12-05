@@ -236,6 +236,36 @@
           </button>
           <input type="file" class="disklib-import-input" accept=".pcemac,application/zip,application/octet-stream" hidden />
         </div>
+        <div class="disklib-atr-view" hidden>
+          <div class="disklib-atr-toolbar">
+            <button class="disklib-btn disklib-atr-back-btn" type="button" title="Back to library" aria-label="Back to library">
+              <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
+            </button>
+            <button class="disklib-btn disklib-atr-up-btn" type="button" title="Parent folder" aria-label="Parent folder" disabled>
+              <i class="fa-solid fa-turn-up" aria-hidden="true"></i>
+            </button>
+            <span class="disklib-atr-title"></span>
+            <span class="disklib-flex"></span>
+            <button class="disklib-btn disklib-atr-download-btn" type="button" title="Download the floppy image" aria-label="Download the floppy image">
+              <i class="fa-solid fa-download" aria-hidden="true"></i>
+            </button>
+          </div>
+          <div class="disklib-atr-info" aria-live="polite"></div>
+          <div class="disklib-atr-content">
+            <div class="disklib-atr-cols-header">
+              <span>Name</span>
+              <span>Size</span>
+              <span>Type</span>
+              <span>Creator</span>
+              <span></span>
+            </div>
+            <div class="disklib-atr-list"></div>
+          </div>
+          <div class="disklib-atr-preview" hidden>
+            <div class="disklib-atr-preview-title"></div>
+            <pre class="disklib-atr-preview-text"></pre>
+          </div>
+        </div>
         <div class="disklib-drop-zone">
           <div class="disklib-table-scroll">
             <div class="disklib-cols-header">

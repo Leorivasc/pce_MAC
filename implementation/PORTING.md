@@ -74,7 +74,7 @@ Action: **Copy** (rename only), **Adapt** (keep the structure, change for the Ma
 | `web/js/core/rom_library.js` | Adapt | **First**: the page cannot start without it. Accept the 128 KB ROMs of the Mac Plus and the Mac 512Ke (decision); refuse other sizes with a clear message. Check the checksum (first 4 bytes) to name the ROM. | Yes (in step 1; `describe` names the ROM by its checksum; `tests/library/rom_library.test.js`) |
 | `web/js/core/disk_library.js`, `web/js/app/disk_library_ui.js` | Adapt | Formats: DiskCopy 4.2 and raw. Revisions from guest writes. Remove STX and FAT12-specific code. | Yes (`LIBRARY.md`; no contents view yet, no FAT12 building, no LEDs) |
 | `web/js/core/library_archive.js`, `library_package.js`, `snapshot_codec.js` | Copy | Generic (packages, ZIP-like archive, snapshot compression). Keep the archive contract fixture test. | Yes (Mac names; the archive fixture made again, see `LIBRARY.md`) |
-| `web/js/core/st_image.js` | Replace | `mac_image.js`: DiskCopy 4.2 header and checksums; MFS and HFS directory reader (list and read files). Writing files: later, own step. | Partly: DiskCopy and raw images, blank floppies, verify; the HFS/MFS reader is step 2d |
+| `web/js/core/st_image.js` | Replace | `mac_image.js`: DiskCopy 4.2 header and checksums; MFS and HFS directory reader (list and read files). Writing files: later, own step. | Yes for reading (DiskCopy and raw images, blank floppies, HFS/MFS reader, verify); writing files: later |
 | `web/js/core/stx_convert.js` | Drop | Pasti is ST-only. | Yes (dropped) |
 | `web/js/app/snapshot_ui.js` | Adapt | | Yes |
 

@@ -74,6 +74,16 @@
     const newFolderBtn = panel.querySelector(".disklib-new-folder-btn");
     const newFloppyBtn = panel.querySelector(".disklib-new-floppy-btn");
     const currentPathEl = panel.querySelector(".disklib-current-path");
+    const contentsView = panel.querySelector(".disklib-atr-view");
+    const contentsBackBtn = panel.querySelector(".disklib-atr-back-btn");
+    const contentsUpBtn = panel.querySelector(".disklib-atr-up-btn");
+    const contentsDownloadBtn = panel.querySelector(".disklib-atr-download-btn");
+    const contentsTitleEl = panel.querySelector(".disklib-atr-title");
+    const contentsInfoEl = panel.querySelector(".disklib-atr-info");
+    const contentsListEl = panel.querySelector(".disklib-atr-list");
+    const contentsPreviewEl = panel.querySelector(".disklib-atr-preview");
+    const contentsPreviewTitleEl = panel.querySelector(".disklib-atr-preview-title");
+    const contentsPreviewTextEl = panel.querySelector(".disklib-atr-preview-text");
     const mountedListEl = panel.querySelector(".disklib-mounted-list");
     const searchInput = panel.querySelector(".disklib-search-input");
     const typeFilter = panel.querySelector(".disklib-filter-type");
@@ -94,6 +104,7 @@
     const selected = new Set();
     const pending = new Set();
     let files = [];
+    let contentsState = null;   // { info, bytes, volume, stack: [{ name, id }] } while a floppy is open
     let currentFolderId = "root";
     let searchQuery = "";
     let typeQuery = "all";
@@ -288,6 +299,171 @@
       mountedListEl.appendChild(hint);
     }
 
+    // ---- floppy contents (read-only view of the HFS or MFS file system) ----
+
+    function hexDump(bytes, limit) {
+      const length = Math.min(bytes.length, limit || 1024);
+      const lines = [];
+      for (let offset = 0; offset < length; offset += 16) {
+        const hex = [];
+        let ascii = "";
+        for (let i = 0; i < 16; i++) {
+          if (offset + i < length) {
+            const b = bytes[offset + i];
+            hex.push(b.toString(16).padStart(2, "0"));
+            ascii += b >= 32 && b < 127 ? String.fromCharCode(b) : ".";
+          } else {
+            hex.push("  ");
+            ascii += " ";
+          }
+        }
+        lines.push(offset.toString(16).padStart(6, "0") + "  " + hex.join(" ") + "  |" + ascii + "|");
+      }
+      if (bytes.length > length) lines.push("... " + (bytes.length - length) + " more bytes");
+      return lines.join("\n");
+    }
+
+    // Mac text: Mac Roman characters, lines end with CR.
+    function macText(bytes) {
+      return window.PCE_MACImage.macRoman(bytes, 0, bytes.length).replace(/\r\n?/g, "\n")
+        .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ".");
+    }
+
+    function showPreview(entry, bytes) {
+      const textLike = entry.type === "TEXT" || entry.type === "ttro";
+      const shown = bytes.subarray(0, 8192);
+      contentsPreviewTitleEl.textContent = (textLike ? "Text preview: " : "Hexadecimal preview: ") + entry.name +
+        (bytes.length ? "" : " (the data fork is empty)");
+      contentsPreviewTextEl.textContent = textLike
+        ? macText(shown) + (bytes.length > shown.length ? "\n... " + (bytes.length - shown.length) + " more bytes" : "")
+        : hexDump(bytes, 1024);
+      contentsPreviewEl.hidden = false;
+    }
+
+    function actionButton(icon, label, onClick) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "disklib-action-btn";
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+      btn.innerHTML = '<i class="fa-solid fa-' + icon + '"></i>';
+      btn.addEventListener("click", function (event) { event.stopPropagation(); onClick(); });
+      return btn;
+    }
+
+    // A file's fork, or null after a status message when its blocks cannot be read.
+    function readFork(entry, resource) {
+      try {
+        return resource ? contentsState.volume.readResource(entry) : contentsState.volume.read(entry);
+      } catch (err) {
+        setStatus(err && err.message ? err.message : "Unable to read " + entry.name, "error");
+        return null;
+      }
+    }
+
+    function renderContents() {
+      if (!contentsState) return;
+      panel.classList.add("disklib-atr-view-mode");
+      contentsView.hidden = false;
+      const info = contentsState.info;
+      const volume = contentsState.volume;
+      const stack = contentsState.stack;
+      contentsTitleEl.textContent = info.name + (stack.length > 1 ? "  /  " + stack.slice(1).map(function (item) { return item.name; }).join(" / ") : "");
+      contentsUpBtn.disabled = stack.length <= 1;
+      contentsListEl.textContent = "";
+      contentsPreviewEl.hidden = true;
+      if (currentPathEl) {
+        const path = typeof library.getFolderPath === "function" ? library.getFolderPath(info.folderId) : [];
+        currentPathEl.textContent = path.map(function (item) { return item.name; }).concat(info.name).join(" / ");
+      }
+      if (!volume) {
+        contentsInfoEl.textContent = "No HFS or MFS volume on this image (a blank or unformatted floppy, or one the Mac cannot read)";
+        const raw = document.createElement("div");
+        raw.className = "disklib-atr-raw";
+        raw.textContent = hexDump(contentsState.bytes.subarray(0, 2048), 2048);
+        contentsListEl.appendChild(raw);
+        return;
+      }
+      contentsInfoEl.textContent = volume.kind + (volume.label ? "  |  Volume: " + volume.label : "") +
+        "  |  " + formatSize(contentsState.bytes.length) + "  |  Read-only view";
+      const entries = volume.list(stack[stack.length - 1].id);
+      entries.sort(function (a, b) { return (b.isDir - a.isDir) || a.name.localeCompare(b.name); });
+      entries.forEach(function (entry) {
+        const row = document.createElement("div");
+        row.className = "disklib-atr-row";
+        const name = document.createElement("span");
+        name.className = "disklib-atr-name";
+        name.innerHTML = entry.isDir ? '<i class="fa-solid fa-folder disklib-folder-icon"></i> ' : '<i class="fa-regular fa-file"></i> ';
+        name.appendChild(document.createTextNode(entry.name));
+        row.appendChild(name);
+        const size = document.createElement("span");
+        size.textContent = entry.isDir
+          ? entry.items + (entry.items === 1 ? " item" : " items")
+          : formatSize(entry.size + entry.resourceSize);
+        if (!entry.isDir) size.title = "Data fork " + entry.size + " bytes, resource fork " + entry.resourceSize + " bytes";
+        row.appendChild(size);
+        const type = document.createElement("span");
+        type.textContent = entry.isDir ? "Folder" : entry.type;
+        row.appendChild(type);
+        const creator = document.createElement("span");
+        creator.textContent = entry.isDir ? "" : entry.creator;
+        row.appendChild(creator);
+        const actions = document.createElement("span");
+        actions.className = "disklib-atr-actions";
+        if (entry.isDir) {
+          const openFolder = function () { stack.push({ name: entry.name, id: entry.id }); renderContents(); };
+          row.addEventListener("dblclick", openFolder);
+          actions.appendChild(actionButton("folder-open", "Open " + entry.name, openFolder));
+        } else {
+          const preview = function () { const bytes = readFork(entry, false); if (bytes) showPreview(entry, bytes); };
+          actions.appendChild(actionButton("eye", "Preview " + entry.name, preview));
+          actions.appendChild(actionButton("download", "Download the data fork of " + entry.name, function () {
+            const bytes = readFork(entry, false);
+            if (!bytes) return;
+            triggerDownload({ bytes: bytes, name: entry.name });
+            setStatus("Downloaded " + entry.name, "success");
+          }));
+          if (entry.resourceSize > 0) {
+            actions.appendChild(actionButton("cubes", "Download the resource fork of " + entry.name, function () {
+              const bytes = readFork(entry, true);
+              if (!bytes) return;
+              triggerDownload({ bytes: bytes, name: entry.name + ".rsrc" });
+              setStatus("Downloaded the resource fork of " + entry.name, "success");
+            }));
+          }
+          row.addEventListener("dblclick", preview);
+        }
+        row.appendChild(actions);
+        contentsListEl.appendChild(row);
+      });
+      if (!entries.length) {
+        const empty = document.createElement("div");
+        empty.className = "disklib-empty";
+        empty.textContent = "This folder is empty";
+        contentsListEl.appendChild(empty);
+      }
+    }
+
+    function closeContents() {
+      contentsState = null;
+      contentsView.hidden = true;
+      panel.classList.remove("disklib-atr-view-mode");
+      render();
+    }
+
+    function openContents(info) {
+      setStatus("Reading " + info.name + "...", "busy");
+      library.downloadFile(info.id).then(function (result) {
+        const bytes = new Uint8Array(result.buffer);
+        const volume = window.PCE_MACImage.openVolume(bytes);
+        contentsState = { info: info, bytes: bytes, volume: volume, stack: [{ name: "", id: volume ? volume.rootId : 0 }] };
+        setStatus("", "");
+        renderContents();
+      }).catch(function (err) {
+        setStatus(err && err.message ? err.message : "Unable to read the floppy", "error");
+      });
+    }
+
     function renderTrash() {
       const items = typeof library.listTrash === "function" ? library.listTrash() : [];
       files = [];
@@ -356,6 +532,10 @@
     function render() {
       const allFiles = typeof library.listFiles === "function" ? library.listFiles() : [];
       renderMounted(allFiles);
+      if (contentsState) {
+        renderContents();
+        return;
+      }
       // The drives that hold a floppy: no check box inserts into them.
       const occupied = new Set(allFiles.filter(function (info) { return info.mountedSlot >= 0; })
         .map(function (info) { return info.mountedSlot; }));
@@ -573,6 +753,17 @@
 
         const actionCell = document.createElement("span");
         actionCell.className = "disklib-col disklib-col-actions";
+        const openOne = document.createElement("button");
+        openOne.type = "button";
+        openOne.className = "disklib-action-btn";
+        openOne.title = "View the files on the floppy";
+        openOne.setAttribute("aria-label", "View the files on the floppy");
+        openOne.innerHTML = '<i class="fa-solid fa-folder-open"></i>';
+        openOne.addEventListener("click", function (event) {
+          event.stopPropagation();
+          openContents(info);
+        });
+        actionCell.appendChild(openOne);
         {
           if (typeof library.verifyFile === "function") {
             const verifyOne = document.createElement("button");
@@ -751,7 +942,24 @@
     button.addEventListener("click", function () {
       const active = button.classList.toggle("active");
       panel.hidden = !active;
+      if (!active && contentsState) {
+        contentsState = null;
+        contentsView.hidden = true;
+        panel.classList.remove("disklib-atr-view-mode");
+      }
       if (active) render();
+    });
+
+    contentsBackBtn.addEventListener("click", closeContents);
+    contentsUpBtn.addEventListener("click", function () {
+      if (!contentsState || contentsState.stack.length <= 1) return;
+      contentsState.stack.pop();
+      renderContents();
+    });
+    contentsDownloadBtn.addEventListener("click", function () {
+      if (!contentsState) return;
+      triggerDownload({ bytes: contentsState.bytes, name: contentsState.info.name });
+      setStatus("Downloaded " + contentsState.info.name, "success");
     });
 
     if (searchInput) {

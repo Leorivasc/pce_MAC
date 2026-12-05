@@ -29,11 +29,14 @@ the library does not know the emulator, so most of it is unchanged.
   the page.
 - **Drives:** slot 0 is the internal drive ("Int.") and slot 1 the external drive ("Ext.").
   In packages the workspace devices are `"1"` and `"2"` (the IWM's drive numbers).
-- **Verify:** `PCE_MACImage.verify` checks the DiskCopy header and checksums, the size and
-  the volume signature. It does not walk the file system yet.
-- **Not ported (FAT12 only in pce_ST):** building a floppy from loose files or a folder,
-  adding files to a floppy, and the contents view. The contents view returns with the HFS
-  and MFS reader (step 2d); writing files into HFS is a later step of its own.
+- **Verify:** `PCE_MACImage.verify` checks the DiskCopy header and checksums, the size, and
+  walks the HFS or MFS file system, reading every fork of every file.
+- **Contents view** (step 2d): a folder button on every entry opens a read-only view of
+  the floppy's HFS or MFS volume: folders (open, up), size of both forks, type and
+  creator, a preview (text for `TEXT` files, with CR line ends and Mac Roman; a hex dump
+  otherwise), and downloads of the data fork and of the resource fork (`name.rsrc`).
+- **Not ported (FAT12 only in pce_ST):** building a floppy from loose files or a folder, and
+  adding files to a floppy. Writing files into HFS is a later step of its own.
 - **Not ported yet:** the drive activity LEDs (the core does not report IWM activity yet),
   remote sync buttons (step 4).
 - The archive contract fixture (`tests/library/fixtures/library_archive_contract.hex`) was

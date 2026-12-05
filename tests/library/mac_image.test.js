@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const MacImage = require(path.join(__dirname, "..", "..", "web", "js", "core", "mac_image.js"));
+const Fixture = require("./mac_volume_fixture.js");
 
 const SYSTEM_DISK = process.env.PCE_MAC_SYSTEM_DISK || path.join(__dirname, "..", "..", "roms", "user", "system.image");
 
@@ -101,10 +102,160 @@ test("verify: a blank floppy is valid with a warning; an HFS raw image is valid 
   const blank = MacImage.verify(MacImage.createBlankFloppy({ name: "B" }));
   assert.deepEqual([blank.valid, blank.format, blank.volume, blank.label, blank.checkedSectors, blank.warnings],
     [true, "diskcopy", null, "B", 1600, ["No HFS or MFS volume (a blank or unformatted floppy)"]]);
-  const hfs = MacImage.verify(rawWithVolume(0x4244));
-  assert.deepEqual([hfs.valid, hfs.format, hfs.volume, hfs.warnings], [true, "raw", "HFS", []]);
+  const hfs = MacImage.verify(Fixture.hfsImage({ label: "Disk", files: [{ name: "A", data: [1] }] }));
+  assert.deepEqual([hfs.valid, hfs.format, hfs.volume, hfs.warnings, hfs.filesystemKnown, hfs.checkedFiles, hfs.label],
+    [true, "raw", "HFS", [], true, 1, "Disk"]);
   assert.equal(MacImage.verify(new Uint8Array(5)).valid, false);
 });
+
+// ---- file systems ----
+
+const TEXT = function (s) { return Array.from(Buffer.from(s, "latin1")); };
+
+function sampleHfs() {
+  return Fixture.hfsImage({
+    label: "Work Disk",
+    dirs: [{ id: 16, parent: 2, name: "Letters" }, { id: 17, parent: 16, name: "Old" }],
+    files: [
+      { parent: 2, name: "Read Me", data: TEXT("Hello, Mac!\r"), type: "TEXT", creator: "ttxt" },
+      { parent: 2, name: "App", data: [0x4e, 0x75], rsrc: TEXT("CODE resources"), type: "APPL", creator: "abcd" },
+      { parent: 16, name: "To Ann", data: TEXT("Dear Ann") },
+      { parent: 17, name: "Empty", data: [] },
+    ],
+  });
+}
+
+test("HFS: the root lists folders and files with type, creator, sizes and dates", function () {
+  const v = MacImage.openVolume(sampleHfs());
+  assert.deepEqual([v.kind, v.label, v.rootId], ["HFS", "Work Disk", 2]);
+  const root = v.list(2).map(function (e) { return [e.name, e.isDir, e.isDir ? e.items : e.size, e.type || "", e.creator || "", e.resourceSize || 0]; });
+  assert.deepEqual(root.sort(), [
+    ["App", false, 2, "APPL", "abcd", 14],
+    ["Letters", true, 1, "", "", 0],
+    ["Read Me", false, 12, "TEXT", "ttxt", 0],
+  ]);
+  assert.equal(v.list(2).find(function (e) { return e.name === "Read Me"; }).modified, Date.UTC(1990, 0, 1));
+  assert.equal(v.list().length, 3, "no folder id: the root");
+});
+
+test("HFS: folders are listed by their id, also nested ones; an unknown id is empty", function () {
+  const v = MacImage.openVolume(sampleHfs());
+  const letters = v.list(2).find(function (e) { return e.name === "Letters"; });
+  assert.deepEqual(v.list(letters.id).map(function (e) { return e.name; }).sort(), ["Old", "To Ann"]);
+  assert.deepEqual(v.list(17).map(function (e) { return [e.name, e.size]; }), [["Empty", 0]]);
+  assert.deepEqual(v.list(999), []);
+});
+
+test("HFS: read gives the data fork and readResource the resource fork, byte for byte", function () {
+  const v = MacImage.openVolume(sampleHfs());
+  const app = v.list(2).find(function (e) { return e.name === "App"; });
+  assert.deepEqual(Array.from(v.read(app)), [0x4e, 0x75]);
+  assert.equal(Buffer.from(v.readResource(app)).toString("latin1"), "CODE resources");
+  const readMe = v.list(2).find(function (e) { return e.name === "Read Me"; });
+  assert.equal(Buffer.from(v.read(readMe)).toString("latin1"), "Hello, Mac!\r");
+  assert.equal(v.readResource(readMe).length, 0);
+});
+
+test("HFS: a file in 7 pieces is read through the extents file (pieces 4 to 7)", function () {
+  const data = new Uint8Array(20 * 1024).map(function (_, i) { return (i * 13 + 7) & 255; });
+  const v = MacImage.openVolume(Fixture.hfsImage({ files: [{ name: "Big", data: Array.from(data), extents: 7 }] }));
+  const big = v.list(2)[0];
+  assert.equal(big.extents.length, 3, "three in the catalog");
+  assert.ok(Buffer.from(v.read(big)).equals(Buffer.from(data)));
+});
+
+test("HFS: a catalog of several leaf nodes is read across the links", function () {
+  const files = [];
+  for (let i = 0; i < 40; i++) files.push({ name: "File " + String(i).padStart(2, "0"), data: [i] });
+  const v = MacImage.openVolume(Fixture.hfsImage({ files: files }));
+  const names = v.list(2).map(function (e) { return e.name; }).sort();
+  assert.equal(names.length, 40);
+  assert.deepEqual([names[0], names[39]], ["File 00", "File 39"]);
+  assert.deepEqual(Array.from(v.read(v.list(2).find(function (e) { return e.name === "File 31"; }))), [31]);
+});
+
+test("HFS: names are Mac Roman (0x8A is a-umlaut, 0xA5 a bullet, 0xF0 the Apple logo)", function () {
+  const name = "M" + String.fromCharCode(0x8a) + "rz " + String.fromCharCode(0xa5) + " " + String.fromCharCode(0xf0);
+  const v = MacImage.openVolume(Fixture.hfsImage({ files: [{ name: name, data: [1] }] }));
+  assert.equal(v.list(2)[0].name, "März • ");
+});
+
+test("a DiskCopy image is opened through its data; an image without a volume gives null", function () {
+  const dc = MacImage.createDiskCopy(sampleHfs(), { name: "Work Disk" });
+  assert.equal(MacImage.openVolume(dc).list(2).length, 3);
+  assert.equal(MacImage.openVolume(MacImage.createBlankFloppy()), null);
+  assert.equal(MacImage.openVolume(new Uint8Array(100)), null);
+});
+
+test("MFS: every file is in the root, with its forks read through the block map", function () {
+  const long = new Uint8Array(3000).map(function (_, i) { return i & 255; });
+  const v = MacImage.openVolume(Fixture.mfsImage({
+    label: "Old Disk",
+    files: [{ name: "Note", data: TEXT("hi") }, { name: "Tool", data: Array.from(long), rsrc: [9, 8, 7], type: "APPL", creator: "TOOL" }],
+  }));
+  assert.deepEqual([v.kind, v.label, v.rootId], ["MFS", "Old Disk", 0]);
+  assert.deepEqual(v.list(0).map(function (e) { return [e.name, e.isDir, e.size, e.resourceSize, e.type, e.creator]; }),
+    [["Note", false, 2, 0, "TEXT", "ttxt"], ["Tool", false, 3000, 3, "APPL", "TOOL"]]);
+  const tool = v.list(0)[1];
+  assert.ok(Buffer.from(v.read(tool)).equals(Buffer.from(long)), "three blocks followed through the map");
+  assert.deepEqual(Array.from(v.readResource(tool)), [9, 8, 7]);
+  assert.deepEqual(v.list(5), [], "MFS has no folders");
+});
+
+test("verify reads every fork: a file whose blocks are outside the volume is an error with its path", function () {
+  const img = Fixture.hfsImage({ dirs: [{ id: 16, parent: 2, name: "Docs" }], files: [{ parent: 16, name: "Bad", data: TEXT("x") }] });
+  // The file's first extent (catalog record, extents at +74) is moved past the end.
+  const v = MacImage.openVolume(img);
+  const bad = v.list(16)[0];
+  const recordStart = findCatalogRecord(img, "Bad");
+  img[recordStart + 74] = 0xff; img[recordStart + 75] = 0xf0;
+  const report = MacImage.verify(img);
+  assert.equal(report.valid, false);
+  assert.deepEqual(report.errors, ["Docs:Bad: an extent is outside the volume"]);
+  assert.equal(bad.name, "Bad");
+});
+
+test("a broken catalog (a leaf link that loops) makes openVolume null and verify an error", function () {
+  const img = sampleHfs();
+  const catalog = 4 * 512 + 1024;            // allocation block 1 of the fixture
+  img[catalog + 512] = 0; img[catalog + 513] = 0; img[catalog + 514] = 0; img[catalog + 515] = 1; // leaf 1 -> leaf 1
+  assert.equal(MacImage.openVolume(img), null);
+  assert.deepEqual(MacImage.verify(img).errors, ["The HFS volume cannot be read: the catalog: the leaf chain is broken"]);
+});
+
+test("a volume signature alone (the rest of the volume zeros) is not a readable volume", function () {
+  const report = MacImage.verify(rawWithVolume(0x4244));
+  assert.equal(report.valid, false);
+  assert.deepEqual(report.errors, ["The HFS volume cannot be read: HFS: bad allocation block size"]);
+});
+
+// The offset of a file's catalog data (after its key) in a fixture image.
+function findCatalogRecord(img, name) {
+  const buf = Buffer.from(img);
+  const key = Buffer.concat([Buffer.from([name.length]), Buffer.from(name, "latin1")]);
+  const i = buf.indexOf(key, 4 * 512 + 1024);
+  let p = i - 6 + buf[i - 6] + 1;
+  if ((p - (4 * 512 + 1024)) & 1) p++;
+  return p;
+}
+
+test("the user's System disk: the root, the System Folder, and the Finder's forks read; verify walks every file", function () {
+  const b = fs.readFileSync(SYSTEM_DISK);
+  const v = MacImage.openVolume(b);
+  assert.equal(v.kind, "HFS");
+  const root = v.list(v.rootId);
+  const systemFolder = root.find(function (e) { return e.name === "System Folder" && e.isDir; });
+  assert.ok(systemFolder, "a System Folder in the root: " + root.map(function (e) { return e.name; }).join(", "));
+  const inside = v.list(systemFolder.id);
+  const finder = inside.find(function (e) { return e.name === "Finder"; });
+  const system = inside.find(function (e) { return e.name === "System"; });
+  assert.deepEqual([finder.type, finder.creator, system.type, system.creator], ["FNDR", "MACS", "ZSYS", "MACS"]);
+  assert.equal(v.readResource(finder).length, finder.resourceSize);
+  assert.ok(finder.resourceSize > 10000, "the Finder is mostly resources: " + finder.resourceSize);
+  const report = MacImage.verify(b);
+  assert.deepEqual([report.valid, report.filesystemKnown, report.errors], [true, true, []]);
+  assert.ok(report.checkedFiles > 5, "files checked: " + report.checkedFiles);
+}, "disk");
 
 test("the user's System disk is a DiskCopy image with right checksums and an HFS volume", function () {
   const b = fs.readFileSync(SYSTEM_DISK);

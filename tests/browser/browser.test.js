@@ -432,6 +432,88 @@ test("library: the floppy button adds the file to the library and inserts it; th
   await page.close();
 });
 
+// ---- the contents view (HFS and MFS, read only) ----
+
+const Fixture = require("../library/mac_volume_fixture.js");
+
+function sampleHfs() {
+  return Fixture.hfsImage({
+    label: "Work Disk",
+    dirs: [{ id: 16, parent: 2, name: "Letters" }],
+    files: [
+      { parent: 2, name: "Read Me", data: Array.from(Buffer.from("Hello, Mac!\rSecond line\r", "latin1")), type: "TEXT", creator: "ttxt" },
+      { parent: 2, name: "App", data: [0x4e, 0x75], rsrc: [1, 2, 3], type: "APPL", creator: "abcd" },
+      { parent: 16, name: "To Ann", data: Array.from(Buffer.from("Dear Ann", "latin1")) },
+    ],
+  });
+}
+
+const CONTENTS_ROWS = "Array.from(document.querySelectorAll('.disklib-atr-list .disklib-atr-row')).map(function (r) {" +
+  " return Array.from(r.children).map(function (c) { return c.textContent.trim(); }).filter(Boolean).join(' '); })";
+
+async function openContentsOf(page, name) {
+  await page.evaluate("(function(){var row=Array.from(document.querySelectorAll('.disklib-list .disklib-row')).find(function(r){return r.textContent.indexOf(" + JSON.stringify(name) + ")>=0;});row.querySelector('[aria-label=\"View the files on the floppy\"]').click();return true;})()");
+  await page.waitFor("!document.querySelector('.disklib-atr-view').hidden", 10000, "contents view");
+}
+
+function clickContentsButton(name, label) {
+  return "(function(){var row=Array.from(document.querySelectorAll('.disklib-atr-list .disklib-atr-row')).find(function(r){return r.textContent.indexOf(" + JSON.stringify(name) + ")>=0;});" +
+    "row.querySelector('[aria-label^=\"" + label + "\"]').click();return true;})()";
+}
+
+test("contents: an HFS floppy shows its files with type and creator; folders open; text and hex previews", async function () {
+  const page = await openPage();
+  await page.evaluate(uploadFiles([{ name: "Work.img", bytes: sampleHfs() }]));
+  await page.waitFor(LIBRARY_NAMES + " === 'Work.img'", 10000, "entry");
+  await openContentsOf(page, "Work.img");
+  assert.match(await page.evaluate("document.querySelector('.disklib-atr-info').textContent"), /^HFS {2}\| {2}Volume: Work Disk/);
+  assert.deepEqual(await page.evaluate(CONTENTS_ROWS), ["Letters 1 item Folder", "App 5 B APPL abcd", "Read Me 24 B TEXT ttxt"]);
+  await page.evaluate(clickContentsButton("Read Me", "Preview"));
+  assert.equal(await page.evaluate("document.querySelector('.disklib-atr-preview-text').textContent"), "Hello, Mac!\nSecond line\n");
+  await page.evaluate(clickContentsButton("App", "Preview"));
+  assert.match(await page.evaluate("document.querySelector('.disklib-atr-preview-text').textContent"), /^000000 {2}4e 75/);
+  assert.equal(await page.evaluate("!!document.querySelector('[aria-label=\"Download the resource fork of App\"]')"), true);
+  assert.equal(await page.evaluate("!!document.querySelector('[aria-label=\"Download the resource fork of Read Me\"]')"), false);
+  await page.evaluate(clickContentsButton("Letters", "Open"));
+  assert.deepEqual(await page.evaluate(CONTENTS_ROWS), ["To Ann 8 B TEXT ttxt"]);
+  assert.match(await page.evaluate("document.querySelector('.disklib-atr-title').textContent"), /Work.img {2}\/ {2}Letters/);
+  await page.evaluate("document.querySelector('.disklib-atr-up-btn').click()");
+  assert.equal((await page.evaluate(CONTENTS_ROWS)).length, 3);
+  await page.evaluate("document.querySelector('.disklib-atr-back-btn').click()");
+  assert.equal(await page.evaluate("document.querySelector('.disklib-atr-view').hidden"), true);
+  await noPageErrors(page);
+  await page.close();
+});
+
+test("contents: an MFS floppy lists its files; a blank floppy says it has no volume", async function () {
+  const page = await openPage();
+  const mfs = Fixture.mfsImage({ label: "Old", files: [{ name: "Note", data: Array.from(Buffer.from("hi", "latin1")) }] });
+  await page.evaluate(uploadFiles([{ name: "Old.img", bytes: mfs }, { name: "Empty.image", bytes: blankImage("Empty") }]));
+  await page.waitFor(LIBRARY_NAMES + " === 'Empty.image,Old.img'", 10000, "entries");
+  await openContentsOf(page, "Old.img");
+  assert.match(await page.evaluate("document.querySelector('.disklib-atr-info').textContent"), /^MFS {2}\| {2}Volume: Old/);
+  assert.deepEqual(await page.evaluate(CONTENTS_ROWS), ["Note 2 B TEXT ttxt"]);
+  await page.evaluate("document.querySelector('.disklib-atr-back-btn').click()");
+  await openContentsOf(page, "Empty.image");
+  assert.match(await page.evaluate("document.querySelector('.disklib-atr-info').textContent"), /^No HFS or MFS volume on this image/);
+  await page.close();
+});
+
+test("contents: the user's System disk shows its System Folder, and verify walks every file", async function () {
+  const page = await openPage();
+  await page.evaluate(uploadFiles([{ name: "System Tools.image", bytes: systemDisk() }]));
+  await page.waitFor(LIBRARY_NAMES + " === 'System Tools.image'", 10000, "entry");
+  await openContentsOf(page, "System Tools.image");
+  await page.evaluate(clickContentsButton("System Folder", "Open"));
+  const rows = await page.evaluate(CONTENTS_ROWS);
+  assert.ok(rows.some(function (r) { return /^Finder .* FNDR MACS$/.test(r); }), rows.join(" / "));
+  assert.ok(rows.some(function (r) { return /^System .* ZSYS MACS$/.test(r); }), rows.join(" / "));
+  await page.evaluate("document.querySelector('.disklib-atr-back-btn').click()");
+  await page.evaluate("(function(){document.querySelector('.disklib-list .disklib-row [aria-label=\"Verify the floppy image\"]').click();return true;})()");
+  await page.waitFor("/Integrity OK: System Tools.image/.test(document.querySelector('.disklib-status').textContent)", 15000, "verified");
+  await page.close();
+}, "disk");
+
 // The Mac ejects its floppies itself (Finder: drag the icon to the Trash, or File > Eject).
 // Taking a floppy out from the page while the Mac has it is like pulling it out of a real
 // Mac: the system breaks. The page must never do it while there is a machine.

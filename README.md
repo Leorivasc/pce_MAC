@@ -8,7 +8,8 @@ and is changed for the Mac step by step.
 **Status (2026-12-05):** the page runs the Mac. On the first visit it asks for your own
 Mac Plus ROM (kept in the browser); with a System floppy (file picker) it boots to the
 Finder; keyboard, mouse (Pointer Lock), sound, turbo, a monochrome CRT filter and a RAM
-choice work. The floppy library, snapshots and automation are the next steps
+choice work; the floppy library (with a view of the files on HFS and MFS floppies) and
+snapshots too. Automation is the next step
 (`implementation/PORTING.md`). Details in `implementation/NOTES.md`.
 
 **Project language: English.** Documentation, UI text, messages, code comments and
@@ -72,7 +73,7 @@ repository on a Windows drive, `scripts/build-core.sh` compiles in WSL's own dis
 node tests/core/core.test.js                                  # core in Node: 31 tests, ~15 s
 node tests/core/mac_app.test.js                               # machine wrapper in Node: 16 tests
 for t in mac_config build_script serve keymap rom_library mac_image library_archive library_package disk_library snapshot_codec; do node tests/library/$t.test.js || break; done
-node tests/browser/browser.test.js                            # the page in headless Chrome: 31 tests
+node tests/browser/browser.test.js                            # the page in headless Chrome: 34 tests
 ```
 
 - Tests that need your ROM or System disk print `NOT RUN` without them.

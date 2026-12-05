@@ -23,7 +23,8 @@ names are all in English. Conversations about the project may be in any language
   `WEB.md`. **Step 2, the library** (2026-12-05): `mac_image.js`, the disk library with
   its package and archive, the panel, the Work/Emulation layouts, save-back of the Mac's
   writes and ejects, the workspace, snapshots and their panel (finding 12; `LIBRARY.md`).
-  Next: step 2d, the HFS/MFS file view.
+  **Step 2d** (2026-12-05): an HFS and MFS reader in `mac_image.js` and the panel's
+  contents view (finding 14). Step 2 is done. Next: step 3 (automation and MCP).
 
 ## How the project started (2026-12-05)
 
@@ -59,7 +60,7 @@ scripts/build-core.sh                         # ~25 s under WSL -> build/out/
 node tests/core/core.test.js                  # 31 tests, ~15 s (11 need roms/user/)
 node tests/core/mac_app.test.js               # 16 tests, ~5 s (3 need roms/user/)
 for t in mac_config build_script serve keymap rom_library mac_image library_archive library_package disk_library snapshot_codec; do node tests/library/$t.test.js || break; done
-node tests/browser/browser.test.js            # 31 tests, ~2 min, Chrome (8 need roms/user/)
+node tests/browser/browser.test.js            # 34 tests, ~2 min, Chrome (9 need roms/user/)
 node tests/core/core.test.js --only=Finder    # one test
 ```
 
@@ -245,6 +246,26 @@ tests and later automation); the rule is in the page. Tests: three browser tests
 first, they failed) and the revision test, changed: a new revision of a floppy in a drive is
 now refused.
 
+### 14. Reading HFS and MFS floppies (2026-12-05)
+
+- `PCE_MACImage.openVolume` reads both file systems, read only. **HFS:** the Master
+  Directory Block at offset 1024; the catalog and the extents file are B-trees whose leaf
+  nodes are walked through their forward links from the header node's first leaf (no
+  index search is needed to list a folder); a fork is its three extents from the catalog
+  record plus the extents file's records for that file and fork. **MFS:** a flat file
+  directory, and a map of 12-bit entries that chains a file's allocation blocks. Names are
+  Mac Roman. Dates are taken as UTC (the Mac stored local time).
+- Checked against the user's "System Tools" floppy: the root, the System Folder, the
+  Finder (`FNDR`/`MACS`, 55 KB, nearly all resource fork) and the System (`ZSYS`/`MACS`)
+  read, and `verify` reads every fork of every file without an error. The always-run tests
+  use volumes built by `tests/library/mac_volume_fixture.js` (no Apple software): folders,
+  a file in 7 pieces (4 in the extents file), a catalog of several leaf nodes, MFS block
+  chains, Mac Roman names, damaged volumes.
+- `verify` now walks the file system; an image with a volume signature but no readable
+  volume is invalid (the earlier test that called such an image valid was changed).
+- Not done: writing (adding files), the desktop database and Finder positions, the
+  catalog thread records (not needed to list), HFS volumes larger than a floppy.
+
 ### Building on a Windows drive
 
 Inherited from pce_ST (its finding 38). On one development machine (Windows 11, WSL 2, the
@@ -322,9 +343,7 @@ test), comes with a test, and is listed here. Prefer the glue when a change can 
 
 ## Next step
 
-Phase 2, step 2d: the file view of a library floppy (`mac_image.js`: an MFS and HFS reader,
-read only: list folders and files, read the data fork, preview, download), and the panel's
-contents view on top of it. Then step 3 (automation and MCP). Also open: PRAM is lost at
+Phase 2, step 3: automation and MCP (`PORTING.md`). Also open: PRAM is lost at
 every power cycle (it lives in the module's file system), a real Mac keeps it with a
 battery; drive activity LEDs need IWM activity from the core.
 

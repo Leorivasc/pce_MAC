@@ -1461,3 +1461,116 @@ body.layout-column-resizing {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---- The floppy contents view (HFS and MFS, read only) ---- */
+.disklib-atr-view {
+  display: none;
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+.disklibPanel.disklib-atr-view-mode .disklib-mounted-panel,
+.disklibPanel.disklib-atr-view-mode > .disklib-toolbar,
+.disklibPanel.disklib-atr-view-mode > .disklib-drop-zone,
+.disklibPanel.disklib-atr-view-mode > .disklib-searchbar,
+.disklibPanel.disklib-atr-view-mode > .disklib-statusbar {
+  display: none;
+}
+.disklibPanel.disklib-atr-view-mode .disklib-atr-view {
+  display: flex;
+}
+.disklib-atr-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  background: var(--sub-panel-toolbar-bg);
+  border-bottom: 1px solid var(--sub-panel-inner-border);
+}
+.disklib-atr-title {
+  color: var(--text);
+  font-family: monospace;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.disklib-atr-info {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  color: var(--sub-panel-dim);
+  font-size: var(--fs-xs);
+  border-bottom: 1px solid var(--sub-panel-inner-border);
+}
+.disklib-atr-content {
+  flex: 1 1 auto;
+  min-height: 96px;
+  overflow: auto;
+}
+.disklib-atr-cols-header,
+.disklib-atr-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) 64px 48px 48px 96px;
+  align-items: center;
+  column-gap: 8px;
+  padding: 4px 10px;
+  min-width: 400px;
+}
+.disklib-atr-cols-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--sub-panel-statusbar-bg);
+  border-bottom: 1px solid var(--sub-panel-inner-border);
+  color: var(--sub-panel-dim);
+  font-size: var(--fs-xs);
+}
+.disklib-atr-row {
+  color: var(--text);
+  font-family: monospace;
+  font-size: var(--fs-xs);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+.disklib-atr-row:hover {
+  background: rgba(92, 200, 255, 0.05);
+}
+.disklib-atr-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.disklib-atr-actions {
+  white-space: nowrap;
+}
+.disklib-atr-raw {
+  padding: 10px;
+  color: var(--sub-panel-dim);
+  font: 11px/1.45 monospace;
+  white-space: pre;
+}
+.disklib-atr-preview {
+  flex: 0 1 220px;
+  min-height: 0;
+  max-height: 220px;
+  border-top: 1px solid var(--sub-panel-inner-border);
+  background: var(--sub-panel-toolbar-bg);
+  overflow: auto;
+}
+.disklib-atr-preview[hidden],
+.disklib-atr-toolbar .disklib-btn[hidden] {
+  display: none !important;
+}
+.disklib-atr-preview-title {
+  padding: 4px 10px;
+  color: var(--sub-panel-label);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.disklib-atr-preview-text {
+  margin: 0;
+  padding: 4px 10px 10px;
+  color: var(--text);
+  font: 11px/1.4 monospace;
+  white-space: pre;
+}

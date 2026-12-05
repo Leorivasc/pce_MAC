@@ -140,7 +140,7 @@ the device, so the samples go to the worklet unchanged. The worklet is pce_ST's 
   for one visit), turbo, audio,
   fullscreen (display or workspace), mouse capture: as in pce_ST.
 
-Not ported yet: the floppy contents view (step 2d), the on-screen keyboard, the phone
+Not ported yet: the on-screen keyboard, the phone
 layout (action bar, tools sheet), themes, the drive LEDs.
 
 ## Server (`scripts/serve.js`)

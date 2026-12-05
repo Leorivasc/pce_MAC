@@ -14,6 +14,7 @@
 
   const KEYS = Object.freeze({
     crt: "pce_mac_crt_enabled", ram: "pce_mac_ram_kb", romChoice: "pce_mac_rom_choice",
+    layoutScheme: "pce_mac_layout_scheme", layoutRatio: "pce_mac_layout_column_ratio",
   });
   const RAM_SIZES_KB = [1024, 2048, 2560, 4096];
   const DEFAULT_RAM_KB = 4096;
@@ -149,6 +150,186 @@
       turbo: false,
     });
     window.PCE_MAC_APP = app;
+
+    // ---- the floppy library ----
+
+    // The library lives on the main thread and drives the machine through the proxy. The
+    // image index of a floppy in a drive is the drive number (0 internal, 1 external).
+    const mountedIds = [null, null];     // library entry in each drive
+    // A floppy the Mac ejected: its last bytes wait here until the library has taken them.
+    const ejectedBytes = [null, null];
+    const library = PCE_MACDiskLibrary.createApi().create({
+      mountDisk: async function (bytes, name, slot, details) {
+        const result = await app.mountFloppy(slot, bytes, name);
+        if (!result || !result.ok) throw new Error("The Mac cannot use " + name + " (not a 400K or 800K floppy image it can read)");
+        mountedIds[slot] = details && details.diskLibraryId || null;
+        ejectedBytes[slot] = null;
+        return { imageIndex: slot, deviceSlot: slot };
+      },
+      unmountDisk: function (slot) { mountedIds[slot] = null; return app.unmountFloppy(slot); },
+      getMountedDiskForDeviceSlot: function (slot) {
+        return mountedIds[slot] ? { libraryId: mountedIds[slot], imageIndex: slot } : null;
+      },
+      getDiskImageBytes: async function (imageIndex) {
+        if (ejectedBytes[imageIndex]) return ejectedBytes[imageIndex];
+        const floppy = await app.flushFloppy(imageIndex);
+        return floppy ? floppy.bytes : null;
+      },
+    });
+    window.PCE_MAC_LIBRARY = library;
+    // Floppies that were in the drives last time go back in; the Mac's writes flow back into
+    // the library a moment after they happen (the worker reports "modified").
+    const libraryReady = library.init().then(function () { return library.restoreMounts(); })
+      .catch(function (err) { console.error("Disk library unavailable:", err); });
+    const syncTimers = [0, 0];
+    app.onStateChange(function (state) {
+      [0, 1].forEach(function (slot) {
+        const floppy = state.floppies && state.floppies[slot];
+        if (!floppy || !floppy.modified || syncTimers[slot] || !library.isReady()) return;
+        syncTimers[slot] = setTimeout(function () {
+          syncTimers[slot] = 0;
+          library.onDiskMediaChanged(slot).catch(function (err) { console.error("Could not save the floppy:", err); });
+        }, 1500);
+      });
+    });
+    // The Mac ejected a floppy: the library keeps its last bytes (a new revision when they
+    // changed) and marks it as out of the drive.
+    app.onFloppyEjected(function (floppy) {
+      const slot = floppy.drive;
+      const id = mountedIds[slot];
+      if (!id) return;
+      ejectedBytes[slot] = floppy.bytes;
+      library.unmountFile(id).catch(function (err) {
+        console.error("Could not keep the ejected floppy:", err);
+      }).finally(function () { ejectedBytes[slot] = null; });
+    });
+    window.addEventListener("pagehide", function () {
+      // Best effort: pull the Mac's last writes into the pending changes.
+      [0, 1].forEach(function (slot) { if (app.hasMountedFloppy(slot)) library.onDiskMediaChanged(slot); });
+    });
+
+    // ---- layout schemes and the library panel ----
+
+    const LAYOUT_SCHEMES = { emulation: { panels: [] }, work: { panels: ["diskLibraryPanel"] } };
+    const layoutSplitter = $("layoutSplitter");
+    const btnDiskLibrary = $("btnDiskLibrary");
+    const diskLibraryPanel = $("diskLibraryPanel");
+    // Only the buttons: <main class="layout"> carries data-layout-scheme too, and a click
+    // handler on it would apply the layout again on every click inside it.
+    const layoutSchemeButtons = Array.from(document.querySelectorAll("button[data-layout-scheme]"));
+    let layoutScheme = Object.prototype.hasOwnProperty.call(LAYOUT_SCHEMES, readPref(KEYS.layoutScheme))
+      ? readPref(KEYS.layoutScheme) : "work";
+    let layoutColumnRatio = (function () {
+      const value = Number(readPref(KEYS.layoutRatio));
+      return value >= 0.2 && value <= 0.6 ? value : 0.34;
+    })();
+
+    function setLibraryPanelVisible(visible) {
+      diskLibraryPanel.hidden = !visible;
+      btnDiskLibrary.classList.toggle("active", visible);
+      btnDiskLibrary.setAttribute("aria-pressed", String(visible));
+      btnDiskLibrary.title = visible ? "Hide the floppy library." : "Show the floppy library.";
+      requestAnimationFrame(resizeCrtCanvas);
+    }
+
+    function applyLayoutScheme(value, persist) {
+      layoutScheme = Object.prototype.hasOwnProperty.call(LAYOUT_SCHEMES, value) ? value : "work";
+      if (persist) writePref(KEYS.layoutScheme, layoutScheme);
+      layoutRoot.dataset.layoutScheme = layoutScheme;
+      layoutRoot.style.setProperty("--tools-column-width", (layoutColumnRatio * 100).toFixed(3) + "%");
+      layoutSchemeButtons.forEach(function (button) {
+        const active = button.getAttribute("data-layout-scheme") === layoutScheme;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      });
+      setLibraryPanelVisible(LAYOUT_SCHEMES[layoutScheme].panels.indexOf("diskLibraryPanel") >= 0);
+    }
+
+    function columnBounds() {
+      const style = window.getComputedStyle(layoutRoot);
+      const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+      const width = Math.max(1, layoutRoot.clientWidth - padding);
+      const min = Math.min(0.6, 240 / width);
+      return { min: min, max: Math.max(min, Math.min(0.6, (width - 330) / width)) };
+    }
+
+    function setLayoutColumnRatio(value, persist) {
+      const bounds = columnBounds();
+      layoutColumnRatio = Math.min(bounds.max, Math.max(bounds.min, Number(value)));
+      if (!Number.isFinite(layoutColumnRatio)) layoutColumnRatio = 0.34;
+      layoutRoot.style.setProperty("--tools-column-width", (layoutColumnRatio * 100).toFixed(3) + "%");
+      layoutSplitter.setAttribute("aria-valuenow", String(Math.round(layoutColumnRatio * 100)));
+      if (persist) writePref(KEYS.layoutRatio, layoutColumnRatio);
+      resizeCrtCanvas();
+    }
+
+    layoutSchemeButtons.forEach(function (button) {
+      button.addEventListener("click", function () { applyLayoutScheme(button.getAttribute("data-layout-scheme"), true); });
+    });
+
+    // Pointer move/up listeners go on window: listeners on the splitter itself did not get
+    // the events during a drag in headless Chrome.
+    layoutSplitter.addEventListener("pointerdown", function (e) {
+      try { layoutSplitter.setPointerCapture(e.pointerId); } catch (err) { /* capture is optional */ }
+      document.body.classList.add("layout-column-resizing");
+      const move = function (ev) {
+        const rect = layoutRoot.getBoundingClientRect();
+        const style = window.getComputedStyle(layoutRoot);
+        const left = rect.left + (parseFloat(style.paddingLeft) || 0);
+        const width = layoutRoot.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+        setLayoutColumnRatio((ev.clientX - left) / Math.max(1, width), false);
+      };
+      const end = function () {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", end);
+        window.removeEventListener("pointercancel", end);
+        document.body.classList.remove("layout-column-resizing");
+        writePref(KEYS.layoutRatio, layoutColumnRatio);
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", end);
+      window.addEventListener("pointercancel", end);
+      e.preventDefault();
+    });
+    layoutSplitter.addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      setLayoutColumnRatio(layoutColumnRatio + (e.key === "ArrowRight" ? 0.02 : -0.02), true);
+      e.preventDefault();
+    });
+
+    PCE_MACDiskLibraryUI.init({
+      app: { getDiskLibrary: function () { return library; } },
+      panel: diskLibraryPanel,
+      button: btnDiskLibrary,
+    });
+    // The panel's own click handler toggles the panel; this one (registered after it)
+    // follows the result.
+    btnDiskLibrary.addEventListener("click", function () { setLibraryPanelVisible(!diskLibraryPanel.hidden); });
+
+    // Snapshots: a quick slot in the browser and snapshot files. A snapshot holds the
+    // floppies that were in the drives; after a restore no library entry is in a drive.
+    const snapshotPanel = $("snapshotPanel");
+    const btnSnapshots = $("btnSnapshots");
+    function setSnapshotPanelVisible(visible) {
+      snapshotPanel.hidden = !visible;
+      btnSnapshots.classList.toggle("active", visible);
+      btnSnapshots.setAttribute("aria-pressed", String(visible));
+      btnSnapshots.title = visible ? "Hide the snapshot controls." : "Show the snapshot controls.";
+      requestAnimationFrame(resizeCrtCanvas);
+    }
+    btnSnapshots.addEventListener("click", function () { setSnapshotPanelVisible(snapshotPanel.hidden); });
+    PCE_MACSnapshotUI.init({
+      app: app,
+      panel: snapshotPanel,
+      getRomLabel: function () { return romLabel; },
+      onRestored: function (config) {
+        if (config && config.ramKB) ramSelect.value = String(config.ramKB);
+        mountedIds[0] = mountedIds[1] = null;
+        library.reconcileMounts().catch(function () { /* the panel refreshes on the next change */ });
+        updateStatus();
+      },
+    });
+    applyLayoutScheme(layoutScheme, false);
 
     // ---- screen sizing ----
 
@@ -475,10 +656,26 @@
       const file = diskInput.files[0];
       if (!file) return;
       try {
-        const result = await app.mountFloppy(0, await readFileBytes(file), file.name);
-        if (!result || !result.ok) throw new Error("The Mac cannot use " + file.name + " (not an 800K or 400K floppy image)");
+        // The floppy goes through the library (a new entry, or a new revision of the entry
+        // with the same name in the library's top folder) and into the internal drive.
+        let converted;
+        try {
+          converted = PCE_MACImage.toLibraryFile(file.name, await readFileBytes(file));
+        } catch (err) {
+          throw new Error("The Mac cannot use " + file.name + " (" + err.message.replace(file.name + ": ", "") + ")");
+        }
+        await libraryReady;
+        let info;
+        try {
+          info = await library.addFile(converted.name, converted.bytes, "root");
+        } catch (err) {
+          if (!err || err.code !== "disk_library_duplicate") throw err;
+          const same = library.listFiles("root").filter(function (f) { return f.name.toUpperCase() === converted.name.toUpperCase(); })[0];
+          info = await library.replaceFile(same.id, converted.name, converted.bytes);
+        }
+        await library.mountFile(info.id, 0);
         ejectedFloppy = null;
-        showMessage("Inserted " + file.name);
+        showMessage("Inserted " + converted.name);
       } catch (err) {
         showMessage(err.message);
         console.error("Could not insert the floppy:", err);

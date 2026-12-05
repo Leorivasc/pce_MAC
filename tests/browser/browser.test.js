@@ -68,6 +68,9 @@ async function openPage(query) {
   page.close = function (keepData) { openPages.delete(page); return close(keepData); };
   await page.waitFor("window.PCE_MAC_APP && document.readyState === 'complete'", 20000, "page loaded");
   await page.waitFor("PCE_MAC_APP.ready.then(function () { return true; })", 30000, "worker ready");
+  // The library puts back the floppies of the last visit in the background: wait for it,
+  // or it could insert over what a test inserts.
+  await page.waitFor("window.PCE_MAC_LIBRARY && PCE_MAC_LIBRARY.isRestored()", 15000, "library restored");
   await page.evaluate(PAGE_HELPERS);
   return page;
 }
@@ -113,6 +116,11 @@ async function bootToFinder(page) {
 async function noPageErrors(page) {
   const bad = page.console.filter(function (l) { return /EXCEPTION|error:/i.test(l); });
   assert.deepEqual(bad, [], "errors in the console");
+}
+
+// Center of an element in page coordinates, to use it with real mouse events.
+async function centerOf(page, selector) {
+  return page.evaluate("(function(){var e=document.querySelector(" + JSON.stringify(selector) + ");e.scrollIntoView({block:'center'});var r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()");
 }
 
 async function lockPointer(page) {
@@ -174,9 +182,12 @@ test("the interface is in English, titled pce_MAC, with the RAM list in the top 
   await page.close();
 });
 
-test("layout: the screen fills the page with the Mac's square pixels; the ROM notice covers the page", async function () {
+test("layout: in the Emulation layout the screen fills the page with the Mac's square pixels; the ROM notice covers the page", async function () {
   const page = await openPage();
   await page.waitFor("!document.getElementById('romNotice').hidden", 10000, "ROM notice");
+  await page.evaluate("__click('btnLayoutEmulation')");
+  await page.waitFor("document.getElementById('diskLibraryPanel').hidden", 5000, "library hidden");
+  await page.sleep(300);
   const box = await page.evaluate(`(function () {
     var c = document.getElementById('screen').getBoundingClientRect();
     var n = getComputedStyle(document.getElementById('romNotice'));
@@ -317,6 +328,179 @@ test("an image the Mac cannot use is refused with a message; the drive stays emp
   await page.close();
 });
 
+// ---- the floppy library ----
+
+const MacImage = require("../../web/js/core/mac_image.js");
+
+function blankImage(name) { return Buffer.from(MacImage.createBlankFloppy({ name: name || "Blank" })); }
+
+// Gives files to the library panel's upload input.
+function uploadFiles(files) {
+  return "(function(){var dt=new DataTransfer();" + files.map(function (f) {
+    return "dt.items.add(new File([Uint8Array.from(atob('" + Buffer.from(f.bytes).toString("base64") + "'),function(c){return c.charCodeAt(0);})]," + JSON.stringify(f.name) + "));";
+  }).join("") + "var i=document.querySelector('.disklib-upload-input');i.files=dt.files;i.dispatchEvent(new Event('change'));return true;})()";
+}
+
+const LIBRARY_NAMES = "PCE_MAC_LIBRARY.listAllFiles().map(function (f) { return f.name; }).sort().join(',')";
+
+test("library: a first visit opens the Work layout with the library beside the screen; the choice is remembered", async function () {
+  let page = await openPage();
+  const first = await page.evaluate(`(function () {
+    var lib = document.getElementById('diskLibraryPanel').getBoundingClientRect();
+    var screen = document.getElementById('screen').getBoundingClientRect();
+    return { scheme: document.querySelector('main.layout').dataset.layoutScheme, hidden: document.getElementById('diskLibraryPanel').hidden,
+      libraryLeftOfScreen: lib.right <= screen.left + 1, aspect: screen.width / screen.height,
+      work: document.getElementById('btnLayoutWork').getAttribute('aria-pressed') };
+  })()`);
+  assert.equal(first.scheme, "work");
+  assert.equal(first.hidden, false);
+  assert.equal(first.libraryLeftOfScreen, true);
+  assert.equal(first.work, "true");
+  assert.ok(Math.abs(first.aspect - 512 / 342) < 0.01, "aspect " + first.aspect);
+  await page.evaluate("__click('btnLayoutEmulation')");
+  assert.equal(await page.evaluate("localStorage.getItem('pce_mac_layout_scheme')"), "emulation");
+  await page.close(true);
+  page = await openPage();
+  assert.deepEqual(await page.evaluate("[document.querySelector('main.layout').dataset.layoutScheme, document.getElementById('diskLibraryPanel').hidden]"), ["emulation", true]);
+  await page.close();
+});
+
+test("library: the library button hides the panel, and it stays hidden when the screen is clicked", async function () {
+  const page = await openPage();
+  await loadRom(page, FAKE_ROM);
+  await page.evaluate("__click('btnDiskLibrary')");
+  assert.equal(await page.evaluate("document.getElementById('diskLibraryPanel').hidden"), true);
+  const box = await page.evaluate("(function(){var r=document.getElementById('screen').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()");
+  await page.mouse("mouseMoved", box.x, box.y);
+  await page.mouse("mousePressed", box.x, box.y, "left");
+  await page.mouse("mouseReleased", box.x, box.y, "left");
+  await page.sleep(300);
+  assert.equal(await page.evaluate("document.getElementById('diskLibraryPanel').hidden"), true);
+  await page.evaluate("__click('btnDiskLibrary')");
+  assert.equal(await page.evaluate("document.getElementById('diskLibraryPanel').hidden"), false);
+  await page.close();
+});
+
+test("library: upload, insert in the internal drive from its check box, search, trash", async function () {
+  const page = await openPage();
+  await loadRom(page, FAKE_ROM);
+  await page.evaluate(uploadFiles([{ name: "Games.image", bytes: blankImage("Games") }, { name: "Work.image", bytes: blankImage("Work") }]));
+  await page.waitFor(LIBRARY_NAMES + " === 'Games.image,Work.image'", 10000, "two entries");
+  await page.waitFor("document.querySelectorAll('.disklib-list .disklib-row').length === 2", 5000, "two rows");
+  // The first drive check box of the "Games" row inserts it in the internal drive.
+  await page.evaluate("(function(){var row=Array.from(document.querySelectorAll('.disklib-list .disklib-row')).find(function(r){return /Games/.test(r.textContent);});row.querySelectorAll('.disklib-drive-chk')[0].click();return true;})()");
+  await page.waitFor("PCE_MAC_APP.getFloppyInfo(0) && PCE_MAC_APP.getFloppyInfo(0).name === 'Games.image'", 10000, "inserted in the internal drive");
+  await page.waitFor("/Int\\.\\s*Library \\/ Games.image/.test(document.querySelector('.disklib-mounted-list').textContent)", 5000, "shown as in the internal drive");
+  await page.evaluate("(function(){var s=document.querySelector('.disklib-search-input');s.value='work';s.dispatchEvent(new Event('input'));return true;})()");
+  assert.equal(await page.evaluate("document.querySelectorAll('.disklib-list .disklib-row').length"), 1);
+  await page.evaluate("(function(){var s=document.querySelector('.disklib-search-input');s.value='';s.dispatchEvent(new Event('input'));return true;})()");
+  await page.evaluate("window.confirm = function () { return true; }; true");
+  await page.evaluate("(function(){var row=Array.from(document.querySelectorAll('.disklib-list .disklib-row')).find(function(r){return /Work/.test(r.textContent);});row.querySelector('.disklib-btn-danger').click();return true;})()");
+  await page.waitFor(LIBRARY_NAMES + " === 'Games.image'", 5000, "moved to the trash");
+  assert.deepEqual(await page.evaluate("PCE_MAC_LIBRARY.listTrash().map(function (f) { return f.name; })"), ["Work.image"]);
+  await noPageErrors(page);
+  await page.close();
+});
+
+test("library: a raw image without a volume is given a DiskCopy header; a file that is not a floppy is refused", async function () {
+  const page = await openPage();
+  await page.evaluate(uploadFiles([{ name: "Old.img", bytes: Buffer.alloc(819200) }]));
+  await page.waitFor(LIBRARY_NAMES + " === 'Old.image'", 10000, "converted entry");
+  await page.waitFor("/Added Old.image \\(given a DiskCopy header\\)/.test(document.querySelector('.disklib-status').textContent)", 5000, "the message");
+  await page.evaluate(uploadFiles([{ name: "notes.image", bytes: Buffer.alloc(1000) }]));
+  await page.waitFor("/notes.image: not a DiskCopy 4.2 image/.test(document.querySelector('.disklib-status').textContent)", 10000, "refusal");
+  assert.equal(await page.evaluate(LIBRARY_NAMES), "Old.image");
+  await page.close();
+});
+
+test("library: the floppy button adds the file to the library and inserts it; the same name again is a new revision", async function () {
+  const page = await openPage();
+  await loadRom(page, FAKE_ROM);
+  await insertFloppy(page, blankImage("Disk"), "Disk.image");
+  await page.waitFor(LIBRARY_NAMES + " === 'Disk.image'", 10000, "in the library");
+  const second = MacImage.createDiskCopy(Buffer.alloc(819200, 0x11), { name: "Disk" });
+  await page.evaluate(pickFile("disk1", second, "Disk.image"));
+  await page.waitFor("PCE_MAC_LIBRARY.listRevisions(PCE_MAC_LIBRARY.listAllFiles()[0].id).length === 2", 10000, "a second revision");
+  assert.equal(await page.evaluate(LIBRARY_NAMES), "Disk.image");
+  await page.waitFor("PCE_MAC_APP.flushFloppy(0).then(function (f) { return f && f.bytes[84] === 0x11; })", 10000, "the new revision is in the drive");
+  await page.close();
+});
+
+test("library: the floppies in the drives come back after a reload", async function () {
+  let page = await openPage();
+  await loadRom(page, FAKE_ROM);
+  await page.evaluate(uploadFiles([{ name: "A.image", bytes: blankImage("A") }, { name: "B.image", bytes: blankImage("B") }]));
+  await page.waitFor(LIBRARY_NAMES + " === 'A.image,B.image'", 10000, "two entries");
+  await page.evaluate("(function(){var f=PCE_MAC_LIBRARY.listAllFiles();var a=f.find(function(x){return x.name==='A.image';}),b=f.find(function(x){return x.name==='B.image';});return PCE_MAC_LIBRARY.mountFile(a.id,0).then(function(){return PCE_MAC_LIBRARY.mountFile(b.id,1);}).then(function(){return true;});})()");
+  await page.waitFor("PCE_MAC_APP.hasMountedFloppy(0) && PCE_MAC_APP.hasMountedFloppy(1)", 10000, "both inserted");
+  await page.close(true);
+  page = await openPage();
+  await page.waitFor("PCE_MAC_APP.getFloppyInfo(0) && PCE_MAC_APP.getFloppyInfo(1)", 15000, "both back");
+  assert.deepEqual(await page.evaluate("[PCE_MAC_APP.getFloppyInfo(0).name, PCE_MAC_APP.getFloppyInfo(1).name]"), ["A.image", "B.image"]);
+  await page.close();
+});
+
+test("library: the splitter resizes the library column, and the width is remembered", async function () {
+  const page = await openPage();
+  await page.evaluate("__click('romNoticeClose')");   // without a ROM the notice covers the page
+  const before = await page.evaluate("document.getElementById('diskLibraryPanel').getBoundingClientRect().width");
+  const s = await centerOf(page, "#layoutSplitter");
+  await page.mouse("mouseMoved", s.x, s.y);
+  await page.mouse("mousePressed", s.x, s.y, "left");
+  await page.mouse("mouseMoved", s.x + 120, s.y);
+  await page.mouse("mouseReleased", s.x + 120, s.y, "left");
+  const after = await page.evaluate("document.getElementById('diskLibraryPanel').getBoundingClientRect().width");
+  assert.ok(after > before + 80, "the column grew: " + before + " -> " + after);
+  assert.ok(Number(await page.evaluate("localStorage.getItem('pce_mac_layout_column_ratio')")) > 0.34);
+  await page.close();
+});
+
+test("library: a library exported as a package is imported again through the panel", async function () {
+  const page = await openPage();
+  await page.evaluate(uploadFiles([{ name: "Keep.image", bytes: blankImage("Keep") }]));
+  await page.waitFor(LIBRARY_NAMES + " === 'Keep.image'", 10000, "entry");
+  const pkg = await page.evaluate("PCE_MAC_LIBRARY.exportPackage({ fileName: 'library.pcemac' }).then(function (r) { return btoa(Array.from(new Uint8Array(r.buffer), function (b) { return String.fromCharCode(b); }).join('')); })");
+  await page.evaluate("PCE_MAC_LIBRARY.deleteFile(PCE_MAC_LIBRARY.listAllFiles()[0].id).then(function () { return PCE_MAC_LIBRARY.purgeAllTrash(); }).then(function () { return true; })");
+  assert.equal(await page.evaluate(LIBRARY_NAMES), "");
+  await page.evaluate("window.confirm = function () { return true; }; true");
+  await page.evaluate("(function(){var dt=new DataTransfer();dt.items.add(new File([Uint8Array.from(atob('" + pkg + "'),function(c){return c.charCodeAt(0);})],'library.pcemac'));var i=document.querySelector('.disklib-import-input');i.files=dt.files;i.dispatchEvent(new Event('change'));return true;})()");
+  await page.waitFor(LIBRARY_NAMES + " === 'Keep.image'", 15000, "imported again");
+  await page.close();
+});
+
+// ---- snapshots ----
+
+test("the snapshot panel saves and restores the whole machine (quick slot and file); another ROM's snapshot is refused", async function () {
+  const page = await openPage();
+  await loadRom(page, FAKE_ROM, "My ROM.rom");
+  await page.evaluate("__click('btnSnapshots')");
+  assert.equal(await page.evaluate("document.getElementById('snapshotPanel').hidden"), false);
+  // The fake ROM never turns the ROM overlay off: RAM is seen at 0x600000.
+  const peek = "PCE_MAC_APP.readMemory(0x610000, 4).then(function(b){return Array.from(b);})";
+  await page.evaluate("PCE_MAC_APP.writeMemory(0x610000, [1, 2, 3, 4])");
+  await page.evaluate("document.querySelector('.snapshot-save-btn').click()");
+  await page.waitFor("document.querySelector('.snapshot-status').textContent.indexOf('saved')>=0", 15000, "snapshot saved");
+  assert.equal(await page.evaluate("document.querySelector('.snapshot-slot-state').textContent"), "Saved");
+  assert.match(await page.evaluate("document.querySelector('.snapshot-slot-meta').textContent"), /ROM My ROM {2}\| {2}4 MB RAM/);
+  await page.evaluate("PCE_MAC_APP.writeMemory(0x610000, [9, 9, 9, 9])");
+  assert.deepEqual(await page.evaluate(peek), [9, 9, 9, 9]);
+  await page.evaluate("document.querySelector('.snapshot-load-btn').click()");
+  await page.waitFor("document.querySelector('.snapshot-status').textContent.indexOf('restored')>=0", 15000, "snapshot restored");
+  assert.deepEqual(await page.evaluate(peek), [1, 2, 3, 4], "the quick slot restores the memory");
+  // File round trip: encode what the panel would export and import it through the input.
+  await page.evaluate("PCE_MAC_APP.writeMemory(0x610000, [5, 6, 7, 8])");
+  await page.evaluate("(async function(){var s=await PCE_MAC_APP.saveSnapshot();window.__file=await PCE_MACSnapshot.encode({config:s.config,romLabel:'My ROM',memory:s.memory,floppies:s.floppies});return true;})()");
+  await page.evaluate("PCE_MAC_APP.writeMemory(0x610000, [0, 0, 0, 0])");
+  await page.evaluate("(function(){var dt=new DataTransfer();dt.items.add(new File([window.__file],'x.pcemacsnap'));var i=document.querySelector('.snapshot-import-input');i.files=dt.files;i.dispatchEvent(new Event('change'));return true;})()");
+  await page.waitFor("document.querySelector('.snapshot-status').textContent.indexOf('imported')>=0", 15000, "snapshot imported");
+  assert.deepEqual(await page.evaluate(peek), [5, 6, 7, 8], "the file restores the memory");
+  // A snapshot from another ROM is refused with a clear message.
+  await page.evaluate("(async function(){var s=await PCE_MAC_APP.saveSnapshot();window.__other=await PCE_MACSnapshot.encode({config:s.config,romLabel:'Other ROM',memory:s.memory,floppies:s.floppies});return true;})()");
+  await page.evaluate("(function(){var dt=new DataTransfer();dt.items.add(new File([window.__other],'y.pcemacsnap'));var i=document.querySelector('.snapshot-import-input');i.files=dt.files;i.dispatchEvent(new Event('change'));return true;})()");
+  await page.waitFor("document.querySelector('.snapshot-status').textContent.indexOf('needs the ROM')>=0", 15000, "ROM mismatch message");
+  await page.close();
+});
+
 // ---- the real ROM ----
 
 test("the Mac Plus ROM runs in real time (~60 fps, 1.0x), with audio at 22 255 Hz, to the question mark", async function () {
@@ -394,6 +578,46 @@ test("the Mac's own eject (Command-E) is shown, and Save still downloads the eje
   await page.waitFor("/The Mac ejected System Tools.image/.test(document.getElementById('statusLine').textContent)", 5000, "message");
   assert.equal(await page.evaluate("document.getElementById('btnSaveFloppy').disabled"), false);
   assert.match(await page.evaluate("document.getElementById('btnSaveFloppy').title"), /ejected \(System Tools.image\)/);
+  await page.close();
+}, "disk");
+
+// Counts "Empty Folder" in the current bytes of the library entry (the Finder's new folder).
+const LIBRARY_FOLDER_COUNT = "PCE_MAC_LIBRARY.downloadFile(PCE_MAC_LIBRARY.listAllFiles()[0].id).then(function (r) {" +
+  " var s = Array.from(new Uint8Array(r.buffer), function (b) { return String.fromCharCode(b); }).join('');" +
+  " return s.split('Empty Folder').length - 1; })";
+
+async function makeFolderInFinder(page) {
+  await page.evaluate("document.getElementById('screen').focus(); true");
+  for (const k of [{ code: "KeyA", key: "a", vk: 65 }, { code: "KeyO", key: "o", vk: 79 }, { code: "KeyN", key: "n", vk: 78 }]) {
+    await chord(page, [COMMAND, k]);
+    await page.sleep(1500);
+  }
+}
+
+test("library: a folder the Finder makes on the floppy reaches the library as a new revision", async function () {
+  const page = await openPage();
+  await bootToFinder(page);
+  const before = await page.evaluate(LIBRARY_FOLDER_COUNT);
+  await makeFolderInFinder(page);
+  // Without asking the library for the bytes (a download pulls them from the machine by
+  // itself): the page must save the Mac's writes on its own.
+  // (The first new revision comes from the start: the Mac writes when it mounts the volume.)
+  const stored = "(function () { var b = PCE_MAC_LIBRARY.listAllFiles()[0].bytes;" +
+    " var s = ''; for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return s.split('Empty Folder').length - 1; })()";
+  await page.waitFor(stored + " > " + before, 20000, "the new folder in the library's stored bytes");
+  assert.ok(await page.evaluate("PCE_MAC_LIBRARY.listRevisions(PCE_MAC_LIBRARY.listAllFiles()[0].id).length") >= 2);
+  await page.close();
+}, "disk");
+
+test("library: the Mac's own eject takes the floppy out of the library's drive and keeps its changes", async function () {
+  const page = await openPage();
+  await bootToFinder(page);
+  const before = await page.evaluate(LIBRARY_FOLDER_COUNT);
+  await makeFolderInFinder(page);
+  await chord(page, [COMMAND, { code: "KeyE", key: "e", vk: 69 }]);
+  await page.waitFor("PCE_MAC_LIBRARY.listFiles('root')[0].mountedSlot === -1", 20000, "out of the drive in the library");
+  assert.equal(await page.evaluate("PCE_MAC_APP.hasMountedFloppy(0)"), false);
+  assert.ok(await page.evaluate(LIBRARY_FOLDER_COUNT) > before, "the folder is in the library");
   await page.close();
 }, "disk");
 

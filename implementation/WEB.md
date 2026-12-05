@@ -1,8 +1,7 @@
 # Web page: architecture, API and protocols
 
-The page of phase 2, step 1 (`PORTING.md`): it runs the Mac with the user's ROM and one
-floppy from a file picker. The floppy library, snapshots, automation and the other panels
-come in later steps.
+The page of phase 2 (`PORTING.md`): it runs the Mac with the user's ROM, the floppy
+library and snapshots (step 2, `LIBRARY.md`). Automation and the other panels come later.
 
 ## File map
 
@@ -15,6 +14,7 @@ come in later steps.
 | `web/js/core/mac_app.js` | `PCE_MACApp`: the machine (run loop, video, audio, input, floppies). Also runs in Node. |
 | `web/js/core/keymap.js` | Browser key codes -> PCE key names for the Mac Plus keyboard. |
 | `web/js/core/rom_library.js` | The user's ROMs in IndexedDB; `describe(bytes)` checks the size and names the ROM. |
+| `web/js/core/mac_image.js`, `disk_library.js`, `library_package.js`, `library_archive.js`, `snapshot_codec.js`; `web/js/app/disk_library_ui.js`, `snapshot_ui.js` | The floppy library, its panel, snapshots (`LIBRARY.md`). |
 | `web/js/render/gl.js`, `software.js`, `shaders/*` | WebGL2 renderer with the monochrome CRT filter; Canvas 2D fallback. |
 | `web/js/audio/worklet.js` | The audio queue (AudioWorklet). |
 | `web/vendor/`, `web/assets/leds.png` | Font Awesome, fonts, the ROM LED (see `NOTICE.md`). |
@@ -59,6 +59,7 @@ floppy by itself.
 | `setTurbo(on)` / `setAudioEnabled(on)` / `setCrtEnabled(on)` / `setRenderSize(w, h)` | Output settings. Audio is muted in turbo. |
 | `onKeyDown(code)` / `onKeyUp(code)` | Keyboard (`KeyboardEvent.code`; unmapped codes are ignored). |
 | `mouse(dx, dy, buttons)` | Relative motion; the Mac has one button (bit 0; other bits are ignored). |
+| `saveSnapshot()` / `loadSnapshot(snap)` | The whole machine (the module's memory) and the floppies in the drives (`LIBRARY.md`). |
 | `mountFloppy(drive, bytes, name)` | Drive 0 (internal) or 1 (external). A floppy already in the drive is taken out first. `{ok, rc}`; rc 3 = PCE cannot use the image. |
 | `unmountFloppy(drive)` / `flushFloppy(drive)` | Take out (returns the last bytes) / save the Mac's changes and return `{name, bytes}`. |
 | `readMemory` / `writeMemory` / `getRegisters` / `stepFrames(n)` / `getStateHash` / `captureScreenshot` / `getCounters` | Debugging and automation. `stepFrames` only while paused. |
@@ -128,15 +129,18 @@ the device, so the samples go to the worklet unchanged. The worklet is pce_ST's 
   with a message in the notice.
 - **Memory**: a drop-down list in the top bar (1, 2, 2.5, 4 MB; default 4 MB). A change
   restarts the machine and is remembered (`pce_mac_ram_kb`).
-- **Floppy**: the floppy button inserts an image into the internal drive; the save
-  button downloads it with the Mac's changes (or the last floppy the Mac ejected).
+- **Floppy**: the floppy button adds the image to the library (or a new revision of the
+  entry with the same name) and inserts it into the internal drive; the save button
+  downloads it with the Mac's changes (or the last floppy the Mac ejected).
+- **Layouts**: *Work* (the library beside the screen, default) and *Emulation* (the screen
+  alone), with a splitter; the library and snapshot buttons show and hide their panels.
 - **Status line**: paused/fps/speed/size and the last message (insert, eject, ROM name).
 - **CRT** (off until the user turns it on; `pce_mac_crt_enabled`; `?crt=0|1` overrides it
   for one visit), turbo, audio,
   fullscreen (display or workspace), mouse capture: as in pce_ST.
 
-Not ported yet: the floppy library and its panel, snapshots, the on-screen keyboard, the
-phone layout (action bar, tools sheet), themes, the drive LED.
+Not ported yet: the floppy contents view (step 2d), the on-screen keyboard, the phone
+layout (action bar, tools sheet), themes, the drive LEDs.
 
 ## Server (`scripts/serve.js`)
 

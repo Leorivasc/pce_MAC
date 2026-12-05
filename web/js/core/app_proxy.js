@@ -13,9 +13,10 @@
   const DEFAULT_TIMEOUT_MS = 10000;
   const TIMEOUTS_MS = {
     powerCycle: 20000, configure: 20000, loadRom: 20000, stepFrames: 60000,
+    saveSnapshot: 30000, loadSnapshot: 30000,
   };
   const ASYNC_METHODS = [
-    "pause", "reset", "powerCycle", "configure", "unmountFloppy", "flushFloppy",
+    "pause", "reset", "powerCycle", "configure", "unmountFloppy", "flushFloppy", "saveSnapshot",
     "readMemory", "writeMemory", "getRegisters", "stepFrames",
     "getStateHash", "captureScreenshot", "getCounters",
   ];
@@ -184,6 +185,9 @@
       loadRom: function (bytes) {
         const copy = new Uint8Array(bytes);
         return rpc("loadRom", [copy], [copy.buffer]);
+      },
+      loadSnapshot: function (snap) {
+        return rpc("loadSnapshot", [snap], [snap.memory.buffer]);
       },
 
       dispose: function () {

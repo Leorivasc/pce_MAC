@@ -20,7 +20,10 @@ names are all in English. Conversations about the project may be in any language
   worker, keymap, renderer with the monochrome CRT filter, audio at 22 255 Hz, keyboard,
   Pointer Lock mouse, touch, the ROM library and its first-visit notice, the RAM list, one
   floppy from a file picker, the Mac's own ejects (findings 9-11). Architecture:
-  `WEB.md`. Next: step 2 (the library).
+  `WEB.md`. **Step 2, the library** (2026-12-05): `mac_image.js`, the disk library with
+  its package and archive, the panel, the Work/Emulation layouts, save-back of the Mac's
+  writes and ejects, the workspace, snapshots and their panel (finding 12; `LIBRARY.md`).
+  Next: step 2d, the HFS/MFS file view.
 
 ## How the project started (2026-12-05)
 
@@ -53,10 +56,10 @@ WSL (see `README.md`).
 
 ```bash
 scripts/build-core.sh                         # ~25 s under WSL -> build/out/
-node tests/core/core.test.js                  # 30 tests, ~15 s (11 need roms/user/)
-node tests/core/mac_app.test.js               # 12 tests, ~3 s (2 need roms/user/)
-for t in mac_config build_script serve keymap rom_library; do node tests/library/$t.test.js || break; done
-node tests/browser/browser.test.js            # 17 tests, ~1 min, Chrome (6 need roms/user/)
+node tests/core/core.test.js                  # 31 tests, ~15 s (11 need roms/user/)
+node tests/core/mac_app.test.js               # 16 tests, ~5 s (3 need roms/user/)
+for t in mac_config build_script serve keymap rom_library mac_image library_archive library_package disk_library snapshot_codec; do node tests/library/$t.test.js || break; done
+node tests/browser/browser.test.js            # 28 tests, ~2 min, Chrome (8 need roms/user/)
 node tests/core/core.test.js --only=Finder    # one test
 ```
 
@@ -206,6 +209,20 @@ machine). The tests now wait for the picture and for frame 1300 (the core tests 
 1200 already). Also: a test that fails leaves its page open, with its ROM and preferences,
 and the next test failed because of it; the runner now closes those pages.
 
+### 12. Snapshots work by copying the module's memory (2026-12-05)
+
+- pce_ST's technique works for the Mac: a new module with the same configuration and the
+  same floppies, then the saved memory put back, gives the same state hash, and the same
+  hash again after the same input (Node test at the Finder, with Command-O afterwards).
+- Nothing outside that memory matters: the floppies the Mac uses are all PSI images held in
+  memory (DiskCopy, and raw images read by PCE's Mac reader), with no open `FILE*`; the
+  ROM is in memory too; the glue's clock base is a static variable.
+- The module's memory is 17 MB (16.25 MiB) and does **not** grow, also after 40 floppy
+  changes; so a snapshot always fits a new machine (a test checks this). If it ever grows,
+  `loadSnapshot` refuses with "does not match this machine's memory layout".
+- `mac_app` has a `time` option (the RTC's start, as `pce_mac_set_time`) for repeatable
+  runs; the page uses the real time.
+
 ### Building on a Windows drive
 
 Inherited from pce_ST (its finding 38). On one development machine (Windows 11, WSL 2, the
@@ -283,13 +300,11 @@ test), comes with a test, and is listed here. Prefer the glue when a change can 
 
 ## Next step
 
-Phase 2, step 2 of `PORTING.md`: the library. Disk library with DiskCopy 4.2 and raw
-images (and a DiskCopy header for raw images without a volume, finding 7), revisions from
-the Mac's writes and from its ejects, snapshots (test the heap dump on the Mac), and the
-file view (`mac_image.js`: MFS and HFS, read only). Read pce_ST's findings for the library
-first (`reference/pce_ST/implementation/NOTES.md`, `LIBRARY.md`). Also open: PRAM is lost
-at every power cycle (it lives in the module's file system); a real Mac keeps it with a
-battery.
+Phase 2, step 2d: the file view of a library floppy (`mac_image.js`: an MFS and HFS reader,
+read only: list folders and files, read the data fork, preview, download), and the panel's
+contents view on top of it. Then step 3 (automation and MCP). Also open: PRAM is lost at
+every power cycle (it lives in the module's file system), a real Mac keeps it with a
+battery; drive activity LEDs need IWM activity from the core.
 
 ## License
 

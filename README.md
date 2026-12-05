@@ -69,10 +69,10 @@ repository on a Windows drive, `scripts/build-core.sh` compiles in WSL's own dis
 ## Tests
 
 ```bash
-node tests/core/core.test.js                                  # core in Node: 30 tests, ~15 s
-node tests/core/mac_app.test.js                               # machine wrapper in Node: 12 tests
-for t in mac_config build_script serve keymap rom_library; do node tests/library/$t.test.js || break; done
-node tests/browser/browser.test.js                            # the page in headless Chrome: 17 tests
+node tests/core/core.test.js                                  # core in Node: 31 tests, ~15 s
+node tests/core/mac_app.test.js                               # machine wrapper in Node: 16 tests
+for t in mac_config build_script serve keymap rom_library mac_image library_archive library_package disk_library snapshot_codec; do node tests/library/$t.test.js || break; done
+node tests/browser/browser.test.js                            # the page in headless Chrome: 28 tests
 ```
 
 - Tests that need your ROM or System disk print `NOT RUN` without them.
@@ -120,6 +120,7 @@ build/               Build output (not versioned)
   **Read it before planning** and update it after every improvement.
 - `implementation/CORE_API.md`: the core's functions (`pce_mac_*`).
 - `implementation/WEB.md`: the page (architecture, API, tests).
+- `implementation/LIBRARY.md`: the floppy library and snapshots.
 - `implementation/PORTING.md`: how the pce_ST shell is brought over and changed for the Mac.
 - `implementation/REQUIREMENTS.md`: goal, scope, risks and open questions.
 - `NOTICE.md` and `COPYING`: license and attributions.

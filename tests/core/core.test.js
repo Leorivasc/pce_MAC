@@ -195,6 +195,19 @@ test("disk: a raw 800K image without an HFS or MFS volume is refused (PCE's bloc
   assert.equal(core.diskInsert(0, "/disks/hfs.img"), 0);
 });
 
+test("disk: the images web/js/core/mac_image.js makes load in PCE (blank 800K and 400K, a converted raw image)", async function () {
+  const MacImage = require("../../web/js/core/mac_image.js");
+  const core = await H.createCore();
+  core.writeFile("/disks/b800.image", MacImage.createBlankFloppy({ sizeKB: 800 }));
+  core.writeFile("/disks/b400.image", MacImage.createBlankFloppy({ sizeKB: 400 }));
+  const converted = MacImage.toLibraryFile("old.img", Buffer.alloc(819200, 0x5a));
+  core.writeFile("/disks/conv.image", converted.bytes);
+  assert.equal(core.diskInsert(0, "/disks/b800.image"), 0);
+  assert.equal(core.diskInsert(1, "/disks/b400.image"), 0);
+  assert.equal(core.diskEject(0), 0);
+  assert.equal(core.diskInsert(0, "/disks/conv.image"), 0);
+});
+
 test("disk: eject from the host empties the drive, and a new floppy can go in", async function () {
   const core = await H.createCore({ floppies: [blankFloppy()] });
   core.writeFile("/disks/other.image", blankFloppy(0x55));

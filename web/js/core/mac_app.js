@@ -48,6 +48,9 @@
     const emit = typeof options.onEvent === "function" ? options.onEvent : function () {};
     const canvas = options.canvas;
     const coreDir = options.coreDir || "../build/out/";   // where pce_mac_core.wasm is
+    // The clock the Mac's RTC reads: Unix seconds at power-on, then emulated time; -1 (the
+    // default) is the host's real time. Tests and automation fix it for repeatable runs.
+    const startTime = typeof options.time === "number" ? options.time : -1;
     let audioPort = options.audioPort || null;
     let rom = toBytes(options.rom);
     let config = Object.assign({}, DEFAULT_CONFIG, options.config || {});
@@ -202,7 +205,7 @@
       module.FS.mkdir("/mac");
       module.FS.mkdir("/disks");
       module.FS.writeFile("/mac/mac-plus.rom", rom);
-      module._pce_mac_set_time(-1);                       // real time
+      module._pce_mac_set_time(startTime);
       const rc = withStr(module, root.PCE_MACConfig.build({ romFile: "/mac/mac-plus.rom", ramKB: config.ramKB }),
         function (p) { return module._pce_mac_init(p); });
       if (rc !== 0) throw new Error("pce_mac_init failed: " + rc);
@@ -439,6 +442,44 @@
         return f ? { name: f.name, bytes: new Uint8Array(f.bytes) } : null;
       },
       hasMountedFloppy: function (drive) { return !!floppies[drive]; },
+
+      // ---- snapshots ----
+      // The whole machine is the core module's memory: it is copied as it is. The floppies
+      // are saved with it, because their files live in the module's file system, outside
+      // that memory; loading a snapshot builds a new machine with the same configuration
+      // and floppies (the same allocations) and then puts the memory back.
+
+      saveSnapshot: function () {
+        const core = requireCore();
+        for (let d = 0; d < 2; d++) pullFloppy(d);
+        return {
+          version: 1,
+          config: Object.assign({}, config),
+          memory: new Uint8Array(core.HEAPU8),
+          floppies: floppies.map(function (f) { return f ? { name: f.name, bytes: new Uint8Array(f.bytes) } : null; }),
+        };
+      },
+      loadSnapshot: async function (snap) {
+        if (!snap || snap.version !== 1) throw new Error("Unsupported snapshot");
+        const wasRunning = running;
+        setRunning(false);
+        config = Object.assign({}, DEFAULT_CONFIG, snap.config);
+        for (let d = 0; d < 2; d++) {
+          const f = snap.floppies && snap.floppies[d];
+          floppies[d] = f ? { name: f.name, bytes: new Uint8Array(f.bytes), file: null } : null;
+        }
+        await bootCore();
+        const core = requireCore();
+        // The module's memory does not grow in use (17 MB, also after 40 floppy changes;
+        // implementation/NOTES.md, finding 12), so both sizes are the same.
+        if (core.HEAPU8.length !== snap.memory.length) throw new Error("The snapshot does not match this machine's memory layout");
+        core.HEAPU8.set(snap.memory);
+        lastDrawnFrame = -1;
+        paint();
+        if (wasRunning) setRunning(true);
+        emitState();
+        return true;
+      },
 
       // ---- debugging and automation ----
 

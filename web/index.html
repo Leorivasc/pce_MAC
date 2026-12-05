@@ -107,7 +107,21 @@
               <button id="btnMouse" class="toggle-btn" title="Capture the mouse for the emulated Mac (Esc releases it)." aria-label="Capture the mouse." aria-pressed="false">
                 <i class="fa-solid fa-computer-mouse"></i>
               </button>
+              <button id="btnDiskLibrary" class="toggle-btn" title="Show the floppy library." aria-label="Show the floppy library." aria-pressed="false">
+                <i class="fa-solid fa-hard-drive"></i>
+              </button>
+              <button id="btnSnapshots" class="toggle-btn" title="Show the snapshot controls." aria-label="Show the snapshot controls." aria-pressed="false">
+                <i class="fa-solid fa-camera-retro"></i>
+              </button>
             </div>
+          </div>
+          <div class="layoutSchemeControls" role="group" aria-label="Presentation layout">
+            <button id="btnLayoutEmulation" class="layoutSchemeBtn" type="button" data-layout-scheme="emulation" aria-pressed="false" title="Use the Emulation layout: the screen alone." aria-label="Use the Emulation layout.">
+              <i class="fa-solid fa-display" aria-hidden="true"></i>
+            </button>
+            <button id="btnLayoutWork" class="layoutSchemeBtn active" type="button" data-layout-scheme="work" aria-pressed="true" title="Use the Work layout: the floppy library next to the screen." aria-label="Use the Work layout.">
+              <i class="fa-solid fa-briefcase" aria-hidden="true"></i>
+            </button>
           </div>
           <button
             id="btnControlsCollapse"
@@ -137,7 +151,7 @@
       </div>
     </header>
 
-    <main class="layout">
+    <main class="layout" data-layout-scheme="work">
       <section class="screenPanel">
         <div class="screenViewport">
           <canvas id="screen" width="512" height="342"></canvas>
@@ -146,6 +160,168 @@
           </div>
         </div>
       </section>
+      <div
+        id="layoutSplitter"
+        class="layoutSplitter"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize library and emulator columns"
+        aria-valuemin="20"
+        aria-valuemax="60"
+        aria-valuenow="34"
+        tabindex="0"
+        title="Drag to resize the library and emulator columns"
+      ><span aria-hidden="true"></span></div>
+      <div class="layoutTools" aria-label="Tool panels">
+      <section id="diskLibraryPanel" class="disklibPanel" hidden aria-label="Floppy library">
+        <div class="disklib-titlebar">
+          <i class="fa-solid fa-hard-drive disklib-title-icon"></i>
+          <span class="disklib-title-text">Floppy Library</span>
+          <span class="disklib-current-path" aria-live="polite">Library</span>
+          <span class="disklib-status" aria-live="polite"></span>
+        </div>
+        <div class="disklib-mounted-panel">
+          <div class="disklib-mounted-title"><i class="fa-solid fa-plug"></i> In the drives</div>
+          <div class="disklib-mounted-list"></div>
+        </div>
+        <div class="disklib-toolbar">
+          <button class="disklib-btn disklib-upload-btn" title="Add floppy images (.image, .dc42, .img, .dsk)" aria-label="Add floppy images">
+            <i class="fa-solid fa-upload" aria-hidden="true"></i>
+          </button>
+          <input type="file" class="disklib-upload-input" accept=".image,.dc42,.img,.dsk,.bin,application/octet-stream" multiple hidden />
+          <button class="disklib-btn disklib-new-folder-btn" title="Create a folder" aria-label="Create a folder">
+            <i class="fa-solid fa-folder-plus" aria-hidden="true"></i>
+          </button>
+          <button class="disklib-btn disklib-new-floppy-btn" title="Create a blank 800K floppy in the current folder (the Mac offers to initialize it)" aria-label="Create a blank 800K floppy in the current folder">
+            <i class="fa-solid fa-file-circle-plus" aria-hidden="true"></i>
+          </button>
+          <span class="disklib-toolbar-sep"></span>
+          <button class="disklib-btn disklib-sel-all-btn" title="Select all library entries" aria-label="Select all library entries">
+            <i class="fa-solid fa-check-double" aria-hidden="true"></i>
+          </button>
+          <button class="disklib-btn disklib-sel-none-btn" title="Deselect all library entries" aria-label="Deselect all library entries">
+            <i class="fa-regular fa-square" aria-hidden="true"></i>
+          </button>
+          <span class="disklib-toolbar-sep"></span>
+          <button class="disklib-btn disklib-dl-sel-btn" title="Download selected images" aria-label="Download selected images" disabled>
+            <i class="fa-solid fa-download" aria-hidden="true"></i>
+          </button>
+          <button class="disklib-btn disklib-btn-danger disklib-del-sel-btn" title="Delete selected images" aria-label="Delete selected images" disabled>
+            <i class="fa-solid fa-trash" aria-hidden="true"></i>
+          </button>
+          <button class="disklib-btn disklib-trash-btn" title="Open recoverable trash" aria-label="Open recoverable trash">
+            <i class="fa-solid fa-trash-can-arrow-up" aria-hidden="true"></i>
+          </button>
+          <button class="disklib-btn disklib-btn-danger disklib-purge-trash-btn" title="Purge all trash" aria-label="Purge all trash">
+            <i class="fa-solid fa-fire" aria-hidden="true"></i>
+          </button>
+          <button class="disklib-btn disklib-btn-danger disklib-purge-old-trash-btn" title="Purge trash older than..." aria-label="Purge trash older than...">
+            <i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i>
+          </button>
+          <span class="disklib-toolbar-sep"></span>
+          <button class="disklib-btn disklib-export-btn" title="Export the complete library" aria-label="Export the complete library">
+            <i class="fa-solid fa-box-archive" aria-hidden="true"></i>
+          </button>
+          <button class="disklib-btn disklib-workspace-export-btn" title="Export the floppies in the drives" aria-label="Export the floppies in the drives">
+            <i class="fa-solid fa-hard-drive"></i>
+          </button>
+          <button class="disklib-btn disklib-storage-btn" title="Show browser storage capacity" aria-label="Show browser storage capacity">
+            <i class="fa-solid fa-database" aria-hidden="true"></i>
+          </button>
+          <button class="disklib-btn disklib-import-btn" title="Import a complete library package" aria-label="Import a complete library package">
+            <i class="fa-solid fa-file-import" aria-hidden="true"></i>
+          </button>
+          <button class="disklib-btn disklib-cancel-btn" title="Cancel the active library operation" aria-label="Cancel the active library operation" disabled>
+            <i class="fa-solid fa-stop" aria-hidden="true"></i>
+          </button>
+          <input type="file" class="disklib-import-input" accept=".pcemac,application/zip,application/octet-stream" hidden />
+        </div>
+        <div class="disklib-drop-zone">
+          <div class="disklib-table-scroll">
+            <div class="disklib-cols-header">
+              <span class="disklib-col disklib-col-chk"><input type="checkbox" class="disklib-master-chk" title="Select or deselect all" /></span>
+              <span class="disklib-col disklib-col-name">Name</span>
+              <span class="disklib-col disklib-col-drive" title="The internal drive">Int.</span>
+              <span class="disklib-col disklib-col-drive" title="The external drive">Ext.</span>
+              <span class="disklib-col disklib-col-actions"></span>
+            </div>
+            <div class="disklib-list"></div>
+          </div>
+          <div class="disklib-drop-hint"><i class="fa-solid fa-upload"></i> Drop floppy images here</div>
+        </div>
+        <div class="disklib-searchbar">
+          <i class="fa-solid fa-magnifying-glass"></i>
+          <input class="disklib-search-input" type="search" autocomplete="off" spellcheck="false" placeholder="Search library..." aria-label="Search library" />
+          <select class="disklib-filter-type" aria-label="Filter by type" title="Filter by type">
+            <option value="all">All types</option>
+            <option value="image">IMAGE</option>
+            <option value="dc42">DC42</option>
+            <option value="img">IMG</option>
+            <option value="dsk">DSK</option>
+          </select>
+          <select class="disklib-filter-status" aria-label="Filter by status" title="Filter by status">
+            <option value="all">All status</option>
+            <option value="mounted">In a drive</option>
+            <option value="dirty">Dirty</option>
+            <option value="clean">Clean</option>
+          </select>
+          <select class="disklib-sort" aria-label="Sort library" title="Sort library">
+            <option value="name">Name</option>
+            <option value="type">Type</option>
+            <option value="size">Size</option>
+            <option value="modified">Modified</option>
+          </select>
+        </div>
+        <div class="disklib-statusbar">
+          <span class="disklib-stat-count">0 files</span>
+          <span class="disklib-stat-sep">|</span>
+          <span class="disklib-stat-sel" hidden></span>
+          <span class="disklib-stat-info" aria-live="polite"></span>
+          <span class="disklib-flex"></span>
+          <span class="disklib-stat-total"></span>
+        </div>
+      </section>
+      <section id="snapshotPanel" class="snapshotPanel" hidden aria-label="Machine snapshots">
+        <div class="snapshot-titlebar">
+          <i class="fa-solid fa-camera-retro snapshot-title-icon"></i>
+          <span class="snapshot-title-text">Snapshots</span>
+          <span class="snapshot-title-meta">Quick slot + export/import</span>
+        </div>
+        <div class="snapshot-toolbar">
+          <label class="snapshot-label">Quick Slot</label>
+          <button class="snapshot-btn snapshot-save-btn" title="Save a snapshot of the whole machine into the browser's quick slot." aria-label="Save a snapshot into the quick slot">
+            <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i>
+          </button>
+          <button class="snapshot-btn snapshot-load-btn" title="Restore the machine from the quick slot." aria-label="Restore the quick slot" disabled>
+            <i class="fa-solid fa-rotate-left" aria-hidden="true"></i>
+          </button>
+          <span class="snapshot-toolbar-sep"></span>
+          <label class="snapshot-label">File</label>
+          <button class="snapshot-btn snapshot-export-btn" title="Download a snapshot of the machine as a file." aria-label="Export a snapshot file">
+            <i class="fa-solid fa-download" aria-hidden="true"></i>
+          </button>
+          <button class="snapshot-btn snapshot-import-btn" title="Restore the machine from a snapshot file." aria-label="Import a snapshot file">
+            <i class="fa-solid fa-upload" aria-hidden="true"></i>
+          </button>
+          <input type="file" class="snapshot-import-input" accept=".pcemacsnap,application/octet-stream" hidden />
+        </div>
+        <div class="snapshot-body">
+          <div class="snapshot-card">
+            <div class="snapshot-card-label">Quick Slot</div>
+            <div class="snapshot-card-value snapshot-slot-state">Empty</div>
+            <div class="snapshot-card-meta snapshot-slot-meta">No browser snapshot saved yet.</div>
+          </div>
+          <div class="snapshot-card">
+            <div class="snapshot-card-label">Contents</div>
+            <div class="snapshot-card-value">The whole machine</div>
+            <div class="snapshot-card-meta">RAM, CPU and chip state, and the floppies in both drives. The ROM is not included: a snapshot needs the ROM it was taken with.</div>
+          </div>
+        </div>
+        <div class="snapshot-statusbar">
+          <span class="snapshot-status">Ready.</span>
+        </div>
+      </section>
+      </div>
     </main>
 
     <section id="romNotice" class="romNotice" hidden role="dialog" aria-modal="false" aria-labelledby="romNoticeTitle" aria-describedby="romNoticeMessage">
@@ -173,6 +349,13 @@
     <script src="js/core/keymap.js"></script>
     <script src="js/core/app_proxy.js"></script>
     <script src="js/core/rom_library.js"></script>
+    <script src="js/core/mac_image.js"></script>
+    <script src="js/core/library_archive.js"></script>
+    <script src="js/core/library_package.js"></script>
+    <script src="js/core/disk_library.js"></script>
+    <script src="js/core/snapshot_codec.js"></script>
+    <script src="js/app/disk_library_ui.js"></script>
+    <script src="js/app/snapshot_ui.js"></script>
     <script src="js/app/ui.js"></script>
     <script src="js/app/pce_mac.js"></script>
   </body>

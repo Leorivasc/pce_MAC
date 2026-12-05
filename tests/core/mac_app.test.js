@@ -168,7 +168,56 @@ test("floppies stay in their drives after a power cycle and a RAM change", async
   app.dispose();
 });
 
+test("snapshot: a restored machine has the same state, and keeps the same state as the original afterwards", async function () {
+  const a = await createApp({ time: H.FIXED_TIME });
+  a.mountFloppy(0, blankFloppy(0x33), "Blank.image");
+  a.stepFrames(30);
+  const snap = a.saveSnapshot();
+  const hash = a.getStateHash();
+  const b = await createApp({ time: H.FIXED_TIME + 5000 });   // another clock: the snapshot brings its own
+  assert.equal(await b.loadSnapshot(snap), true);
+  assert.equal(b.getStateHash(), hash);
+  assert.deepEqual(b.getState().floppies, [{ name: "Blank.image", size: 819284, modified: false }, null]);
+  a.stepFrames(60);
+  b.stepFrames(60);
+  assert.equal(b.getStateHash(), a.getStateHash());
+  a.dispose(); b.dispose();
+});
+
+test("snapshot: a snapshot of another version, or of another memory size, is refused", async function () {
+  const app = await createApp();
+  await assert.rejects(app.loadSnapshot({ version: 2 }), /Unsupported snapshot/);
+  await assert.rejects(app.loadSnapshot(null), /Unsupported snapshot/);
+  await assert.rejects(app.loadSnapshot({ version: 1, config: {}, memory: new Uint8Array(1024), floppies: [] }), /memory layout/);
+  app.dispose();
+});
+
+test("snapshot: the module's memory does not grow when floppies come and go", async function () {
+  const app = await createApp();
+  const size = app.saveSnapshot().memory.length;
+  for (let i = 0; i < 20; i++) { app.mountFloppy(i & 1, blankFloppy(i), "F" + i + ".image"); app.stepFrames(2); }
+  assert.equal(app.saveSnapshot().memory.length, size);
+  app.dispose();
+});
+
 // ---- the real ROM ----
+
+test("snapshot: the Finder, saved and restored in a new machine, runs on exactly as the original", async function () {
+  const a = await createApp({ rom: romBytes(), time: H.FIXED_TIME });
+  a.mountFloppy(0, systemDisk(), "System Tools.image");
+  a.stepFrames(FINDER_FRAME);
+  chord(a, ["AltLeft", "KeyA"]);
+  const snap = a.saveSnapshot();
+  const b = await createApp({ rom: romBytes(), time: H.FIXED_TIME });
+  await b.loadSnapshot(snap);
+  assert.equal(b.getStateHash(), a.getStateHash());
+  // The same input afterwards: Command-O opens the selected icons in both machines.
+  for (const app of [a, b]) { chord(app, ["AltLeft", "KeyO"]); app.stepFrames(300); }
+  assert.equal(b.getStateHash(), a.getStateHash());
+  const shot = b.captureScreenshot();
+  assert.ok(H.darkRatio({ width: shot.width, height: shot.height, rgb: shot.rgb }, 0, 20, 512, 342) < 0.3, "the windows opened in the restored machine");
+  a.dispose(); b.dispose();
+}, "disk");
 
 test("the RAM size chosen is the one the Mac sees (MemTop after the start-up tests)", async function () {
   const sizes = [];

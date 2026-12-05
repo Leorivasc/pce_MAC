@@ -13,6 +13,7 @@ library and snapshots (step 2, `LIBRARY.md`). Automation and the other panels co
 | `web/emulator_worker.js` | The worker: hosts `PCE_MACApp`. |
 | `web/js/core/mac_app.js` | `PCE_MACApp`: the machine (run loop, video, audio, input, floppies, SCSI hard disks). Also runs in Node. |
 | `web/js/core/keymap.js` | Browser key codes -> PCE key names for the Mac Plus keyboard. |
+| `web/js/app/keyboard.js` | `PCE_MACKeyboard`: the on-screen Mac Plus keyboard (`NOTES.md`, finding 18). |
 | `web/js/core/rom_library.js` | The user's ROMs in IndexedDB; `describe(bytes)` checks the size and names the ROM. |
 | `web/js/core/mac_image.js`, `disk_library.js`, `library_package.js`, `library_archive.js`, `snapshot_codec.js`; `web/js/app/disk_library_ui.js`, `snapshot_ui.js` | The floppy library, its panel, snapshots (`LIBRARY.md`). |
 | `web/js/core/mac_hd_image.js`, `hd_library.js`; `web/js/app/harddisk_ui.js`, `hd_remote.js` | SCSI hard disks: images, their library and panel, the server by hand (`LIBRARY.md`). |
@@ -141,7 +142,7 @@ the device, so the samples go to the worklet unchanged. The worklet is pce_ST's 
   for one visit), turbo, audio,
   fullscreen (display or workspace), mouse capture: as in pce_ST.
 
-Not ported yet: the on-screen keyboard, the phone
+Not ported yet: the phone
 layout (action bar, tools sheet), themes, the drive LEDs.
 
 ## Server (`scripts/serve.js`)

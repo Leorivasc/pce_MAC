@@ -10,8 +10,8 @@ Mac Plus ROM (kept in the browser); with a System floppy (file picker) it boots 
 Finder; keyboard, mouse (Pointer Lock), sound, turbo, a monochrome CRT filter and a RAM
 choice work; the floppy library (with a view of the files on HFS and MFS floppies) and
 snapshots too, remote sync (WebDAV), SCSI hard disks (SCSI ID 6 and 5, with their own
-library), and a headless automation API with an MCP server (`AUTOMATION.md`). The next
-step is the on-screen keyboard and deployment (`implementation/PORTING.md`). Details in `implementation/NOTES.md`.
+library), an on-screen Mac Plus keyboard, and a headless automation API with an MCP server
+(`AUTOMATION.md`). The next step is deployment (`implementation/PORTING.md`). Details in `implementation/NOTES.md`.
 
 **Project language: English.** Documentation, UI text, messages, code comments and
 test names are all in English. (Conversations about the project may happen in any

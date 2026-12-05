@@ -62,6 +62,8 @@
     const btnAppFullscreen = $("btnAppFullscreen");
     const btnTurbo = $("btnTurbo");
     const btnMouse = $("btnMouse");
+    const btnKeyboard = $("btnKeyboard");
+    const keyboardPanel = $("keyboardPanel");
     const btnSaveFloppy = $("btnSaveFloppy");
     const btnControlsCollapse = $("btnControlsCollapse");
     const secondaryControls = $("secondaryControls");
@@ -369,6 +371,23 @@
     window.PCE_MAC_HD_LIBRARY = hdLibrary;
     const hdUi = PCE_MACHardDiskUI.init({ app: app, library: hdLibrary, panel: hardDiskPanel, remote: remoteSync || null });
     window.PCE_MAC_HD_UI = hdUi;
+    // The on-screen keyboard feeds the same entry points as the physical keyboard.
+    const keyboard = window.PCE_MACKeyboard.create({
+      container: $("macKeyboard"),
+      onKeyDown: function (code) { app.onKeyDown(code); },
+      onKeyUp: function (code) { app.onKeyUp(code); },
+    });
+    window.PCE_MAC_KEYBOARD = keyboard;
+    function setKeyboardVisible(visible) {
+      keyboardPanel.hidden = !visible;
+      btnKeyboard.classList.toggle("active", visible);
+      btnKeyboard.setAttribute("aria-pressed", String(visible));
+      btnKeyboard.title = visible ? "Hide the on-screen keyboard." : "Show the on-screen keyboard.";
+      btnKeyboard.setAttribute("aria-label", btnKeyboard.title);
+      if (!visible) keyboard.releaseAll();
+      requestAnimationFrame(resizeCrtCanvas);
+    }
+    btnKeyboard.addEventListener("click", function () { setKeyboardVisible(keyboardPanel.hidden); });
     applyLayoutScheme(layoutScheme, false);
 
     // ---- screen sizing ----
@@ -390,6 +409,11 @@
       } else {
         const layoutRect = layoutRoot.getBoundingClientRect();
         availableH = Math.floor(layoutRoot.clientHeight - Math.max(0, rect.top - layoutRect.top) - 28);
+        // The on-screen keyboard below the screen (both layouts) takes its share of the height.
+        if (!keyboardPanel.hidden) {
+          const kb = keyboardPanel.getBoundingClientRect();
+          if (kb.top >= rect.top) availableH -= Math.ceil(kb.height) + 10;
+        }
       }
       const maxH = Math.max(1, availableH || SCREEN_H);
       if (cssH > maxH) {
@@ -744,11 +768,13 @@
     document.addEventListener("keydown", function (e) {
       if (!inputActive() || e.repeat || !window.PCE_MACKeymap.pceKeyName(e.code)) return;
       e.preventDefault();
+      keyboard.setPhysicalKey(e.code, true);
       app.onKeyDown(e.code);
     });
     document.addEventListener("keyup", function (e) {
       if (!window.PCE_MACKeymap.pceKeyName(e.code)) return;
       if (inputActive()) e.preventDefault();
+      keyboard.setPhysicalKey(e.code, false);
       app.onKeyUp(e.code);
     });
     window.addEventListener("blur", function () { releaseInput(); });
@@ -758,6 +784,7 @@
     let mouseButtons = 0;
 
     function releaseInput() {
+      keyboard.releaseAll();
       app.releaseAllKeys();
       if (mouseButtons) {
         mouseButtons = 0;

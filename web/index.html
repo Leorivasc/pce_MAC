@@ -28,6 +28,9 @@
                 Type normally on your keyboard while the screen has focus.
                 <div class="tt-row"><span class="tt-key">Alt</span> Command</div>
                 <div class="tt-row"><span class="tt-key">Ctrl</span> Option</div>
+                The keyboard button shows a Mac Plus keyboard on the page. Tap shift, option or
+                command once for the next key, twice to lock it; caps lock stays down until the
+                next tap.
               </div>
 
               <div class="tt-section">
@@ -108,6 +111,9 @@
               <button id="btnMouse" class="toggle-btn" title="Capture the mouse for the emulated Mac (Esc releases it)." aria-label="Capture the mouse." aria-pressed="false">
                 <i class="fa-solid fa-computer-mouse"></i>
               </button>
+              <button id="btnKeyboard" class="toggle-btn" title="Show the on-screen keyboard." aria-label="Show the on-screen keyboard." aria-pressed="false">
+                <i class="fa-solid fa-keyboard"></i>
+              </button>
               <button id="btnDiskLibrary" class="toggle-btn" title="Show the floppy library." aria-label="Show the floppy library." aria-pressed="false">
                 <i class="fa-solid fa-hard-drive"></i>
               </button>
@@ -163,6 +169,9 @@
             <div id="statusLine" class="statusLine" aria-live="off"></div>
           </div>
         </div>
+      </section>
+      <section id="keyboardPanel" class="keyboardPanel" hidden aria-label="On-screen keyboard">
+        <div id="macKeyboard"></div>
       </section>
       <div
         id="layoutSplitter"
@@ -498,6 +507,7 @@
     <script src="js/app/remote_sync_ui.js"></script>
     <script src="js/app/hd_remote.js"></script>
     <script src="js/app/harddisk_ui.js"></script>
+    <script src="js/app/keyboard.js"></script>
     <script src="js/app/ui.js"></script>
     <script src="js/app/pce_mac.js"></script>
   </body>

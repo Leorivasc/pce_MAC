@@ -30,8 +30,8 @@ names are all in English. Conversations about the project may be in any language
   (`LIBRARY.md`); **SCSI hard disks are done** (2026-12-05, findings 16-17): the core's
   `pce_mac_hd_*` (interface version 3), `mac_hd_image.js` (partition map, HFS
   partitions), the hard-disk library and panel (SCSI ID 6 and 5, the activity lights, the
-  server by hand), the automation's hard-disk actions; next the on-screen keyboard and
-  deployment.
+  server by hand), the automation's hard-disk actions. **The on-screen keyboard is done**
+  (2026-12-05, finding 18). Next: deployment.
 - **After phase 2:** other Mac models, chosen by the ROM (`REQUIREMENTS.md`, decision 7).
 - The HFS/MFS reader read and verified 16 real floppies of the user (10 MFS: the 128K
   bundle and System 3.2 installation disks; 6 HFS: System Tools, Excel, Word) without an
@@ -351,6 +351,23 @@ now refused.
   name at VCB offset 44): the System floppy alone gives one volume, with an initialized
   hard disk two.
 
+### 18. The on-screen keyboard (2026-12-05)
+
+- `web/js/app/keyboard.js` (`PCE_MACKeyboard`) is pce_ST's keyboard with the Mac Plus
+  layout (M0110A: the main block with the arrow keys, and the keypad with clear, =, /, *).
+  It sends `KeyboardEvent.code` values, so it goes through `keymap.js` like the physical
+  keyboard. The keypad "=" is drawn and disabled: PCE's Mac keyboard has no code for it.
+- Shift, option and command latch for one key (one tap) or lock (double tap), as in
+  pce_ST. **Caps lock is a locking key** on the Mac Plus (it stays down mechanically), so on
+  the page one tap puts it down and the next lets it up.
+- Where it goes: under the screen, in the screen's column (Work layout: a grid row
+  `input`; Emulation layout: after the screen; narrow screens: screen, keyboard, tools).
+  The screen's height leaves room for it (`resizeDisplayCanvas`): without that the
+  canvas overlapped the keyboard (a browser test found it).
+- Test traps: the keys move up one frame after the keyboard appears (the screen shrinks),
+  so the tests wait for the layout before they click; without a ROM the ROM notice covers
+  the page and takes the clicks.
+
 ### Building on a Windows drive
 
 Inherited from pce_ST (its finding 38). On one development machine (Windows 11, WSL 2, the
@@ -403,7 +420,8 @@ see finding 17), two initialized disks at once, hard disks larger than 20 MB,
 initializing a disk in an automated test (done by hand, finding 16), the Mac SE/Classic models, RAM sizes 2 MB and 2.5 MB booted to the Finder, snapshots. In the
 browser: Firefox and Safari (the 22 255 Hz `AudioContext` in particular), a real GPU for
 the CRT filter (headless Chrome renders WebGL in software), real touch devices (the touch
-code is ported but has no test yet), fullscreen, audio heard on a real device.
+code is ported but has no test yet; the on-screen keyboard with several fingers at once, and
+its narrow layout without the keypad), fullscreen, audio heard on a real device.
 
 ## PCE inside the repository
 
@@ -430,8 +448,8 @@ test), comes with a test, and is listed here. Prefer the glue when a change can 
 
 ## Next step
 
-Phase 2, step 4 (`PORTING.md`): the on-screen keyboard, then deployment (remote sync and
-SCSI hard disks are done). Also open: PRAM is lost at
+Phase 2, step 4 (`PORTING.md`): deployment (remote sync, SCSI hard disks and the on-screen
+keyboard are done). Also open: PRAM is lost at
 every power cycle (it lives in the module's file system), a real Mac keeps it with a
 battery; drive activity LEDs need IWM activity from the core.
 

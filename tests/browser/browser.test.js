@@ -815,6 +815,155 @@ test("library: the Mac's own eject takes the floppy out of the library's drive a
   await page.close();
 }, "disk");
 
+// ---- the on-screen keyboard ----
+
+async function clickAt(page, p) {
+  await page.mouse("mouseMoved", p.x, p.y);
+  await page.mouse("mousePressed", p.x, p.y, "left");
+  await page.mouse("mouseReleased", p.x, p.y, "left");
+}
+// Records every key event the page sends to the machine, in window.__keys.
+const RECORD_KEYS = `
+  window.__keys = [];
+  (function () {
+    const down = PCE_MAC_APP.onKeyDown, up = PCE_MAC_APP.onKeyUp;
+    PCE_MAC_APP.onKeyDown = function (c) { window.__keys.push('down:' + c); return down.call(PCE_MAC_APP, c); };
+    PCE_MAC_APP.onKeyUp = function (c) { window.__keys.push('up:' + c); return up.call(PCE_MAC_APP, c); };
+  })();
+  true;
+`;
+function keySel(code) { return '#macKeyboard [data-code="' + code + '"]'; }
+// Shows the keyboard and waits until the screen has made room for it (the keys move up when
+// the screen shrinks, one frame later): click positions are only right after that.
+const KEYBOARD_SETTLED = "(function(){var s=document.getElementById('screen').getBoundingClientRect(),k=document.getElementById('keyboardPanel').getBoundingClientRect();" +
+  "return k.height > 100 && k.top >= s.bottom - 1 && k.bottom <= window.innerHeight + 1 && s.height > 100;})()";
+async function showKeyboard(page) {
+  await page.evaluate("__click('btnKeyboard')");
+  await page.waitFor(KEYBOARD_SETTLED, 5000, "keyboard in place");
+  await page.sleep(100);
+}
+
+test("the on-screen keyboard shows and hides, and every key maps to a Mac Plus key", async function () {
+  const page = await openPage();
+  assert.equal(await page.evaluate("document.getElementById('keyboardPanel').hidden"), true, "hidden at first");
+  await page.evaluate("__click('btnKeyboard')");
+  assert.equal(await page.evaluate("document.getElementById('keyboardPanel').hidden"), false);
+  assert.equal(await page.evaluate("document.getElementById('btnKeyboard').classList.contains('active')"), true);
+  const info = await page.evaluate(`(function () {
+    var keys = Array.from(document.querySelectorAll('#macKeyboard button.macKey'));
+    return {
+      total: keys.length,
+      disabled: keys.filter(function (k) { return k.disabled; }).map(function (k) { return k.getAttribute('aria-label'); }),
+      unmapped: keys.filter(function (k) { return k.dataset.code && !PCE_MACKeymap.pceKeyName(k.dataset.code); }).map(function (k) { return k.dataset.code; }),
+      missing: ['Enter','Space','ShiftLeft','ControlLeft','AltLeft','CapsLock','Backspace','Tab','Backquote','Backslash','ArrowUp','ArrowLeft','NumLock','Numpad0','NumpadEnter'].filter(function (c) { return !document.querySelector('#macKeyboard [data-code="' + c + '"]'); }),
+      command: document.querySelector('#macKeyboard [data-code="AltLeft"]').getAttribute('aria-label'),
+    };
+  })()`);
+  assert.equal(info.total, 77, "keys on the keyboard");
+  assert.deepEqual(info.unmapped, [], "keys with no Mac Plus key");
+  assert.deepEqual(info.missing, [], "expected keys are missing");
+  assert.deepEqual(info.disabled, ["Keypad ="], "the keypad = is drawn but disabled");
+  assert.equal(info.command, "Command");
+  // The screen makes room for the keyboard in both layouts: the keyboard is below the
+  // screen, nothing overlaps, and both fit in the window.
+  const FITS = "(function(){var s=document.getElementById('screen').getBoundingClientRect(),k=document.getElementById('keyboardPanel').getBoundingClientRect();" +
+    "return k.height > 100 && k.top >= s.bottom - 1 && k.bottom <= window.innerHeight + 1 && s.height > 100;})()";
+  const BOXES = "(function(){var s=document.getElementById('screen').getBoundingClientRect(),k=document.getElementById('keyboardPanel').getBoundingClientRect();return JSON.stringify({screen:[s.top,s.bottom],kb:[k.top,k.bottom],win:window.innerHeight});})()";
+  for (const layout of ["btnLayoutWork", "btnLayoutEmulation"]) {
+    await page.evaluate("__click('" + layout + "')");
+    try { await page.waitFor(FITS, 5000, "keyboard below the screen (" + layout + ")"); }
+    catch (err) { throw new Error(err.message + " " + await page.evaluate(BOXES)); }
+  }
+  await page.evaluate("__click('btnKeyboard')");
+  assert.equal(await page.evaluate("document.getElementById('keyboardPanel').hidden"), true);
+  await noPageErrors(page);
+  await page.close();
+});
+
+test("on-screen modifiers: one tap holds until the next key, a double tap locks, a tap unlocks", async function () {
+  const page = await openPage();
+  await loadRom(page, FAKE_ROM);           // without a ROM its notice covers the page
+  await showKeyboard(page);
+  await page.evaluate(RECORD_KEYS);
+  const shift = await centerOf(page, keySel("ShiftLeft"));
+  const a = await centerOf(page, keySel("KeyA"));
+  const state = function () { return page.evaluate("PCE_MAC_KEYBOARD.getModifierState('ShiftLeft')"); };
+
+  // One tap: held (amber), released after the next ordinary key.
+  await clickAt(page, shift);
+  assert.equal(await state(), "latched");
+  assert.equal(await page.evaluate("document.querySelector('" + keySel("ShiftLeft").replace(/'/g, "\\'") + "').classList.contains('latched')"), true);
+  await clickAt(page, a); await page.sleep(100);
+  assert.equal(await state(), "off", "released after the key");
+  assert.deepEqual(await page.evaluate("window.__keys"), ["down:ShiftLeft", "down:KeyA", "up:KeyA", "up:ShiftLeft"]);
+
+  // Double tap: locked (red); it survives ordinary keys. A later single tap unlocks it.
+  await page.evaluate("window.__keys = []; true");
+  await page.mouse("mouseMoved", shift.x, shift.y);
+  for (let i = 0; i < 2; i++) { await page.mouse("mousePressed", shift.x, shift.y, "left"); await page.mouse("mouseReleased", shift.x, shift.y, "left"); }
+  assert.equal(await state(), "locked");
+  await clickAt(page, a); await page.sleep(100);
+  assert.equal(await state(), "locked", "still locked after a key");
+  await page.sleep(500);
+  await clickAt(page, shift);
+  assert.equal(await state(), "off");
+  assert.deepEqual(await page.evaluate("window.__keys"), ["down:ShiftLeft", "down:KeyA", "up:KeyA", "up:ShiftLeft"]);
+
+  // Hiding the keyboard lets go of anything still held.
+  await page.evaluate("window.__keys = []; true");
+  await clickAt(page, shift);
+  await page.evaluate("__click('btnKeyboard')");
+  assert.deepEqual(await page.evaluate("window.__keys"), ["down:ShiftLeft", "up:ShiftLeft"]);
+  await page.close();
+});
+
+test("on-screen caps lock stays down until the next tap, like the Mac Plus's locking key", async function () {
+  const page = await openPage();
+  await loadRom(page, FAKE_ROM);           // without a ROM its notice covers the page
+  await showKeyboard(page);
+  await page.evaluate(RECORD_KEYS);
+  const caps = await centerOf(page, keySel("CapsLock"));
+  const a = await centerOf(page, keySel("KeyA"));
+
+  await clickAt(page, caps);
+  await clickAt(page, a); await page.sleep(100);
+  assert.equal(await page.evaluate("PCE_MAC_KEYBOARD.isToggleDown('CapsLock')"), true);
+  assert.deepEqual(await page.evaluate("[document.querySelector('#macKeyboard [data-code=\"CapsLock\"]').classList.contains('locked'), document.querySelector('#macKeyboard [data-code=\"CapsLock\"]').getAttribute('aria-pressed')]"), [true, "true"]);
+  await clickAt(page, caps);
+
+  assert.equal(await page.evaluate("PCE_MAC_KEYBOARD.isToggleDown('CapsLock')"), false);
+  assert.deepEqual(await page.evaluate("window.__keys"), ["down:CapsLock", "down:KeyA", "up:KeyA", "up:CapsLock"]);
+  await page.close();
+});
+
+test("a key held on the real keyboard lights its on-screen key", async function () {
+  const page = await openPage();
+  await loadRom(page, FAKE_ROM);
+  await showKeyboard(page);
+  await page.evaluate("document.getElementById('screen').focus(); true");
+  await page.key("rawKeyDown", "KeyQ", "q", 81);
+  await page.waitFor("document.querySelector('" + keySel("KeyQ").replace(/'/g, "\\'") + "').classList.contains('pressed')", 3000, "lit");
+  await page.key("keyUp", "KeyQ", "q", 81);
+  await page.waitFor("!document.querySelector('" + keySel("KeyQ").replace(/'/g, "\\'") + "').classList.contains('pressed')", 3000, "dark again");
+  await page.close();
+});
+
+test("on-screen keys reach the Finder: command then A, command then O open two windows", async function () {
+  const page = await openPage();
+  await bootToFinder(page);
+  await showKeyboard(page);
+  const command = await centerOf(page, keySel("AltLeft"));
+  for (const code of ["KeyA", "KeyO"]) {
+    await clickAt(page, command);
+    const p = await centerOf(page, keySel(code));
+    await page.mouse("mouseMoved", p.x, p.y);
+    await page.mouse("mousePressed", p.x, p.y, "left"); await page.sleep(150);
+    await page.mouse("mouseReleased", p.x, p.y, "left"); await page.sleep(500);
+  }
+  await page.waitFor("(async function(){ await __shot(); return __dark(0,20,512,342) < 0.3; })()", 15000, "two white windows");
+  await page.close();
+}, "disk");
+
 // ---- SCSI hard disks ----
 
 const HD_LIST = "PCE_MAC_HD_LIBRARY.list().then(function(l){return l.map(function(d){return d.name;});})";

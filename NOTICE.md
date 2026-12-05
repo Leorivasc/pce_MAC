@@ -31,7 +31,7 @@ the core glue and of its build script (`core/mac_glue.c`, `scripts/build-core.sh
 `scripts/build_dirs.sh`), the test harness design and the build-script tests; the web
 shell of the first page (`web/`: the page, its styles, the worker, the machine wrapper,
 the proxy, the renderers, the audio worklet, the ROM library, the floppy library with its
-package and archive code and its panel, the snapshot codec and panel, remote sync, the hard-disk library, panel and server code), the development server
+package and archive code and its panel, the snapshot codec and panel, remote sync, the hard-disk library, panel and server code, the on-screen keyboard), the development server
 (`scripts/serve.js`), the browser test client (`tests/browser/cdp.js`) and the automation API
 and MCP server (`automation/`). A read-only
 copy of its source is kept in `reference/pce_ST/` for the port; what is copied from it

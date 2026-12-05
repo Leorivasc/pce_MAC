@@ -782,9 +782,16 @@ canvas.crtEnabled.crtDisabled {
 .layout[data-layout-scheme="work"] {
   display: grid;
   grid-template-columns: minmax(240px, var(--tools-column-width, 34%)) 10px minmax(320px, 1fr);
-  grid-template-areas: "tools splitter screen";
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "tools splitter screen"
+    "tools splitter input";
   align-items: stretch;
   column-gap: 0;
+}
+
+.layout[data-layout-scheme="work"] > .keyboardPanel {
+  grid-area: input;
 }
 
 .layout[data-layout-scheme="work"] > .screenPanel {
@@ -857,7 +864,8 @@ body.layout-column-resizing {
 @media (max-width: 980px) {
   .layout[data-layout-scheme="work"] {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "screen" "tools";
+    grid-template-rows: auto;
+    grid-template-areas: "screen" "input" "tools";
   }
   .layout[data-layout-scheme="work"] > .layoutSplitter {
     display: none;
@@ -1829,4 +1837,152 @@ body.layout-column-resizing {
   max-height: 50vh;
   overflow-y: auto;
   border-top: 1px solid var(--sub-panel-inner-border);
+}
+
+/* ---- On-screen Macintosh Plus keyboard ----
+   Beige like the Mac Plus keyboard: light keycaps for characters, slightly darker ones for
+   the named keys, dark ink on both. Sizes follow the keyboard's own width (container query
+   units), so it scales from a phone to a wide desktop. */
+.keyboardPanel {
+  width: min(100%, 1083px);
+  align-self: center;
+  justify-self: center;
+  padding: 8px 0 4px;
+}
+
+.keyboardPanel[hidden] {
+  display: none;
+}
+
+.macKeyboard {
+  container-type: inline-size;
+  width: 100%;
+  overflow-x: auto;
+}
+
+.macKeyboardCase {
+  --mac-cols: 39;
+  --mac-col: calc(100cqw / var(--mac-cols));
+  --mac-case-top: #d8d2c2;
+  --mac-case-bottom: #c2bba8;
+  --mac-light-top: #f1ecdf;
+  --mac-light-bottom: #dfd8c6;
+  --mac-dark-top: #cfc7b3;
+  --mac-dark-bottom: #b9b19c;
+  --mac-ink: #2a2721;
+  display: grid;
+  grid-template-columns: repeat(var(--mac-cols), minmax(0, 1fr));
+  grid-auto-rows: calc(var(--mac-col) * 2.1);
+  gap: calc(var(--mac-col) * 0.2);
+  padding: calc(var(--mac-col) * 0.9);
+  border-radius: calc(var(--mac-col) * 0.6);
+  background: linear-gradient(180deg, var(--mac-case-top), var(--mac-case-bottom));
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.45),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.15),
+    0 10px 26px rgba(0, 0, 0, 0.4);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.macKey {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1em;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0.25em;
+  color: var(--mac-ink);
+  font: 600 calc(var(--mac-col) * 0.74) / 1 "Roboto Condensed", "Arial Narrow", sans-serif;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow: 0 0.16em 0 rgba(0, 0, 0, 0.35), inset 0 0.1em 0 rgba(255, 255, 255, 0.5);
+  transition: transform 0.04s ease, filter 0.04s ease;
+}
+
+.macKey-light {
+  background: linear-gradient(180deg, var(--mac-light-top), var(--mac-light-bottom));
+}
+
+.macKey-dark {
+  background: linear-gradient(180deg, var(--mac-dark-top), var(--mac-dark-bottom));
+}
+
+.macKey .macTop {
+  font-size: 0.82em;
+  opacity: 0.75;
+}
+
+.macKey .macMain {
+  white-space: nowrap;
+}
+
+.macKey-dark .macMain {
+  font-size: 0.86em;
+  letter-spacing: 0.02em;
+}
+
+.macKey-char .macMain {
+  font-size: 1.05em;
+}
+
+.macKey i {
+  font-size: 0.95em;
+}
+
+.macKey.pressed,
+.macKey:active:not(:disabled) {
+  transform: translateY(0.1em);
+  filter: brightness(0.86);
+  box-shadow: 0 0.05em 0 rgba(0, 0, 0, 0.35), inset 0 0.1em 0.3em rgba(0, 0, 0, 0.3);
+}
+
+/* One-shot modifier (amber ring); locked modifier and caps lock down (red ring with a dot). */
+.macKey.latched {
+  outline: 0.14em solid #e0a020;
+  outline-offset: -0.14em;
+}
+
+.macKey.locked {
+  outline: 0.14em solid #d0463a;
+  outline-offset: -0.14em;
+}
+
+.macKey.locked::after {
+  content: "";
+  position: absolute;
+  top: 0.22em;
+  right: 0.22em;
+  width: 0.38em;
+  height: 0.38em;
+  border-radius: 50%;
+  background: #d0463a;
+}
+
+.macKey:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.macKey:focus-visible {
+  outline: 0.14em solid #4a90e2;
+  outline-offset: 0.1em;
+}
+
+/* Narrow screens: drop the numeric keypad and keep a usable minimum key size (the panel
+   scrolls sideways if the screen is narrower still). */
+@container (max-width: 700px) {
+  .macKeyboardCase {
+    --mac-cols: 30;
+    min-width: 480px;
+  }
+
+  .macKey-pad {
+    display: none;
+  }
 }

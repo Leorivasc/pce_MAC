@@ -96,7 +96,7 @@ Action: **Copy** (rename only), **Adapt** (keep the structure, change for the Ma
 
 | File | Action | Notes | Done |
 |---|---|---|---|
-| `web/js/app/keyboard.js` | Replace | On-screen Mac Plus keyboard. | |
+| `web/js/app/keyboard.js` | Replace | On-screen Mac Plus keyboard. | Yes: the M0110A layout, caps lock as a locking key (`NOTES.md`, finding 18); `tests/library/keyboard_layout.test.js` and browser tests |
 | `web/js/app/joystick.js`, `gamepad.js`, `tests/library/gamepad.test.js` | Drop | The Mac Plus has no joystick. | |
 
 ### Documents

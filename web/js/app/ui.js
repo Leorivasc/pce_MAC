@@ -1,0 +1,630 @@
+// pce_MAC user interface: toolbar, screen sizing, fullscreen, keyboard and mouse
+// input, the ROM library (the user's own ROM, asked for on the first visit), the RAM
+// choice and one floppy from a file picker. It drives the machine through
+// PCE_MACAppProxy (js/core/app_proxy.js).
+(function () {
+  "use strict";
+
+  const SCREEN_W = 512;
+  const SCREEN_H = 342;
+  const SCREEN_ASPECT = SCREEN_W / SCREEN_H;   // the Mac Plus has square pixels
+  const TAP_MAX_MS = 250;                 // touch: a tap is a short touch...
+  const TAP_MAX_MOVE_PX = 8;              // ...that barely moves
+  const CLICK_HOLD_MS = 40;               // how long a synthetic click stays pressed
+
+  const KEYS = Object.freeze({
+    crt: "pce_mac_crt_enabled", ram: "pce_mac_ram_kb", romChoice: "pce_mac_rom_choice",
+  });
+  const RAM_SIZES_KB = [1024, 2048, 2560, 4096];
+  const DEFAULT_RAM_KB = 4096;
+  const NO_ROM_MESSAGE = "Load a Mac Plus or Mac 512Ke ROM image (128 KB) to start the emulator.";
+
+  function readPref(key) {
+    try { return window.localStorage ? window.localStorage.getItem(key) : null; } catch (e) { return null; }
+  }
+
+  function writePref(key, value) {
+    try { if (window.localStorage) window.localStorage.setItem(key, String(value)); } catch (e) { /* keep working without storage */ }
+  }
+
+  function readRamPref() {
+    const kb = Number(readPref(KEYS.ram));
+    return RAM_SIZES_KB.indexOf(kb) >= 0 ? kb : DEFAULT_RAM_KB;
+  }
+
+  function readFileBytes(file) {
+    return file.arrayBuffer().then(function (buf) { return new Uint8Array(buf); });
+  }
+
+  function downloadBytes(bytes, name) {
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  async function boot() {
+    const $ = function (id) { return document.getElementById(id); };
+    const canvas = $("screen");
+    canvas.tabIndex = 0;
+    const screenViewport = canvas.parentElement;
+    const layoutRoot = screenViewport.closest(".layout");
+    const btnStart = $("btnStart");
+    const btnReset = $("btnReset");
+    const btnAudio = $("btnAudio");
+    const btnCrt = $("btnCrt");
+    const btnFullscreen = $("btnFullscreen");
+    const btnAppFullscreen = $("btnAppFullscreen");
+    const btnTurbo = $("btnTurbo");
+    const btnMouse = $("btnMouse");
+    const btnSaveFloppy = $("btnSaveFloppy");
+    const btnControlsCollapse = $("btnControlsCollapse");
+    const secondaryControls = $("secondaryControls");
+    const ramSelect = $("ramSelect");
+    const romInput = $("romInput");
+    const romName = $("romName");
+    const romStatus = $("romStatus");
+    const romSelect = $("romSelect");
+    const btnRemoveRom = $("btnRemoveRom");
+    const diskInput = $("disk1");
+    const statusLine = $("statusLine");
+    const romNotice = $("romNotice");
+    const romNoticeMessage = $("romNoticeMessage");
+    const romNoticeClose = $("romNoticeClose");
+    const romNoticeLoad = $("romNoticeLoad");
+
+    // The CRT filter starts as stored in the preferences; "?crt=0" or "?crt=1" in
+    // the URL overrides it for this session (it is not stored).
+    const urlCrt = new URLSearchParams(window.location.search).get("crt");
+    let crtEnabled = urlCrt === "0" ? false : urlCrt === "1" ? true : readPref(KEYS.crt) !== "false";
+    let renderW = 0;
+    let renderH = 0;
+    let pendingRunPause = null;           // "start" | "pause" while a request is in flight
+    let didCleanup = false;
+    let romLabel = "No ROM";
+    let romFailure = null;
+    let statusMessage = "";
+    // The last floppy the Mac ejected, kept so that "Save" can still download it.
+    let ejectedFloppy = null;
+
+    ramSelect.value = String(readRamPref());
+
+    function updateCrtButton() {
+      btnCrt.classList.toggle("active", crtEnabled);
+      btnCrt.setAttribute("aria-pressed", String(crtEnabled));
+      btnCrt.title = crtEnabled ? "CRT on: click for a clean image." : "CRT off: click to enable the CRT filter.";
+      canvas.classList.toggle("crtDisabled", !crtEnabled);
+    }
+    canvas.classList.add("crtEnabled");
+    updateCrtButton();
+
+    // ---- the ROM library ----
+
+    // The ROMs the user loaded stay in IndexedDB; the choice is remembered. There is no
+    // built-in ROM: without one the page shows the ROM notice.
+    const romLibrary = PCE_MACRomLibrary.create();
+    let romChoice = "";
+
+    async function refreshRomSelect() {
+      let records = [];
+      try { records = await romLibrary.list(); } catch (err) { console.error("ROM library unavailable:", err); }
+      while (romSelect.options.length > 1) romSelect.remove(1);
+      records.forEach(function (record) {
+        const option = document.createElement("option");
+        option.value = record.name;
+        option.textContent = record.name;
+        romSelect.appendChild(option);
+      });
+      if (!records.some(function (r) { return r.name === romChoice; })) romChoice = "";
+      romSelect.value = romChoice;
+      btnRemoveRom.disabled = !romChoice;
+    }
+
+    let rom = null;
+    const saved = readPref(KEYS.romChoice) || "";
+    if (saved) {
+      const record = await romLibrary.get(saved).catch(function () { return null; });
+      if (record) { rom = record.bytes; romChoice = saved; romLabel = saved; }
+    }
+    if (!rom) {
+      // No remembered choice (or it was removed): the oldest ROM of the library, if any.
+      const records = await romLibrary.list().catch(function () { return []; });
+      if (records.length) {
+        const record = await romLibrary.get(records[0].name).catch(function () { return null; });
+        if (record) { rom = record.bytes; romChoice = record.name; romLabel = record.name; }
+      }
+    }
+    refreshRomSelect();
+
+    const app = window.PCE_MACAppProxy.create({
+      canvas: canvas,
+      rom: rom,
+      config: { ramKB: Number(ramSelect.value) },
+      crtEnabled: crtEnabled,
+      audioEnabled: btnAudio.classList.contains("active"),
+      turbo: false,
+    });
+    window.PCE_MAC_APP = app;
+
+    // ---- screen sizing ----
+
+    function getFullscreenElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+    function isViewportFullscreen() { return getFullscreenElement() === screenViewport; }
+    function isAppFullscreen() { return getFullscreenElement() === document.documentElement; }
+
+    function resizeDisplayCanvas() {
+      const rect = screenViewport.getBoundingClientRect();
+      const maxW = Math.max(1, Math.floor(rect.width || SCREEN_W));
+      let cssW = maxW;
+      let cssH = Math.round(cssW / SCREEN_ASPECT);
+      const vv = window.visualViewport;
+      const visibleBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+      let availableH;
+      if (isViewportFullscreen()) {
+        availableH = Math.floor(visibleBottom - rect.top - 8);
+      } else {
+        const layoutRect = layoutRoot.getBoundingClientRect();
+        availableH = Math.floor(layoutRoot.clientHeight - Math.max(0, rect.top - layoutRect.top) - 28);
+      }
+      const maxH = Math.max(1, availableH || SCREEN_H);
+      if (cssH > maxH) {
+        cssH = maxH;
+        cssW = Math.round(cssH * SCREEN_ASPECT);
+      }
+      const nextW = Math.max(1, cssW) + "px";
+      const nextH = Math.max(1, cssH) + "px";
+      if (canvas.style.width !== nextW) canvas.style.width = nextW;
+      if (canvas.style.height !== nextH) canvas.style.height = nextH;
+    }
+
+    // The render size follows the on-screen size so the CRT filter works at the
+    // display's real resolution.
+    function resizeCrtCanvas() {
+      resizeDisplayCanvas();
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      const targetW = Math.max(SCREEN_W, Math.round((rect.width || SCREEN_W) * dpr));
+      const targetH = Math.max(SCREEN_H, Math.round((rect.height || SCREEN_H) * dpr));
+      if (renderW !== targetW || renderH !== targetH) {
+        renderW = targetW;
+        renderH = targetH;
+        app.setRenderSize(targetW, targetH);
+      }
+    }
+
+    window.addEventListener("resize", resizeCrtCanvas);
+    if (window.visualViewport) window.visualViewport.addEventListener("resize", resizeCrtCanvas);
+    requestAnimationFrame(resizeCrtCanvas);
+
+    // ---- fullscreen ----
+
+    function requestFullscreen(el) {
+      const fn = el.requestFullscreen || el.webkitRequestFullscreen;
+      return fn ? fn.call(el) : Promise.reject(new Error("Fullscreen is not supported"));
+    }
+
+    function exitFullscreen() {
+      const fn = document.exitFullscreen || document.webkitExitFullscreen;
+      return fn ? fn.call(document) : Promise.resolve();
+    }
+
+    function setFullscreenButton(btn, active, activeIcon, idleIcon, activeTitle, idleTitle) {
+      btn.innerHTML = '<i class="fa-solid fa-' + (active ? activeIcon : idleIcon) + '"></i>';
+      btn.title = active ? activeTitle : idleTitle;
+      btn.setAttribute("aria-label", btn.title);
+    }
+
+    function updateFullscreenButtons() {
+      setFullscreenButton(btnFullscreen, isViewportFullscreen(), "compress", "expand",
+        "Exit fullscreen mode and return to the normal emulator layout.",
+        "Enter fullscreen mode for the emulator display area.");
+      setFullscreenButton(btnAppFullscreen, isAppFullscreen(), "compress", "window-maximize",
+        "Exit fullscreen mode for the complete emulator workspace.",
+        "Enter fullscreen mode for the complete emulator workspace.");
+    }
+
+    function toggleFullscreenOn(el, isActive) {
+      let op;
+      if (isActive()) op = exitFullscreen();
+      else if (getFullscreenElement()) op = exitFullscreen().then(function () { return requestFullscreen(el); });
+      else op = requestFullscreen(el);
+      Promise.resolve(op).then(function () {
+        updateFullscreenButtons();
+        resizeCrtCanvas();
+        focusCanvas();
+      }).catch(function () { /* fullscreen refused: nothing to do */ });
+    }
+
+    function onFullscreenChange() {
+      updateFullscreenButtons();
+      resizeCrtCanvas();
+    }
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", onFullscreenChange);
+
+    function focusCanvas() { try { canvas.focus({ preventScroll: true }); } catch (e) { canvas.focus(); } }
+
+    // ---- toolbar state ----
+
+    function setRunPauseButton(running, pending) {
+      btnStart.innerHTML = pending
+        ? '<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>'
+        : running ? '<i class="fa-solid fa-pause"></i>' : '<i class="fa-solid fa-play"></i>';
+      btnStart.classList.toggle("pending", !!pending);
+      const label = pending === "pause" ? "Pausing emulation..."
+        : pending === "start" ? "Starting emulation..."
+          : running ? "Pause emulation. Use this button again to continue from the current state."
+            : "Start emulation.";
+      btnStart.title = label;
+      btnStart.setAttribute("aria-label", label);
+      btnStart.setAttribute("aria-busy", pending ? "true" : "false");
+    }
+
+    function updateRomUi() {
+      const loaded = app.hasRom();
+      romStatus.classList.toggle("loaded", loaded);
+      romName.textContent = loaded ? romLabel : "No ROM";
+      $("toolbarRom").title = loaded
+        ? "System ROM loaded: " + romLabel + ". Click to load another Mac Plus or Mac 512Ke ROM image."
+        : "No system ROM. Click to load a Mac Plus or Mac 512Ke ROM image (128 KB).";
+      if (loaded && !romFailure) {
+        romNotice.hidden = true;
+      } else if (!romNotice.dataset.dismissed) {
+        romNoticeMessage.textContent = romFailure || NO_ROM_MESSAGE;
+        romNotice.hidden = false;
+      }
+    }
+
+    function updateFloppyUi() {
+      const info = app.getFloppyInfo(0);
+      btnSaveFloppy.disabled = !info && !ejectedFloppy;
+      btnSaveFloppy.title = info
+        ? "Save the floppy in the internal drive (" + info.name + ") with the changes the Mac made."
+        : ejectedFloppy
+          ? "Save the floppy the Mac ejected (" + ejectedFloppy.name + ")."
+          : "Save the floppy (no floppy is inserted).";
+      $("toolbarDiskOpen").title = info
+        ? "Internal drive: " + info.name + ". Click to insert another image."
+        : "Insert a floppy disk image (DiskCopy 4.2 .image, or raw .img/.dsk) in the internal drive.";
+    }
+
+    function updateStatus() {
+      const state = app.getState();
+      const busy = !!pendingRunPause;
+      setRunPauseButton(state.running, pendingRunPause);
+      btnStart.disabled = !app.isReady() || pendingRunPause === "pause";
+      btnReset.disabled = !app.hasRom() || busy;
+      btnTurbo.classList.toggle("active", !!state.turbo);
+      btnTurbo.setAttribute("aria-pressed", String(!!state.turbo));
+      btnAudio.classList.toggle("active", !!state.audioEnabled);
+      btnAudio.setAttribute("aria-pressed", String(!!state.audioEnabled));
+      if (state.config && state.config.ramKB && ramSelect.value !== String(state.config.ramKB)) ramSelect.value = String(state.config.ramKB);
+      updateRomUi();
+      updateFloppyUi();
+      if (state.video.width) resizeCrtCanvas();
+    }
+
+    function renderStatusLine(stats) {
+      const state = app.getState();
+      const parts = [];
+      if (!state.ready) parts.push("No machine");
+      else if (!state.running) parts.push("Paused");
+      if (stats && state.ready) parts.push(stats.fps.toFixed(0) + " fps", stats.speed.toFixed(2) + "x");
+      if (state.video.width) parts.push(state.video.width + "x" + state.video.height);
+      if (statusMessage) parts.push(statusMessage);
+      statusLine.textContent = parts.join(" · ");
+    }
+
+    function showMessage(text) {
+      statusMessage = text;
+      renderStatusLine(app.getStats());
+    }
+
+    app.onStateChange(function () { updateStatus(); renderStatusLine(app.getStats()); });
+    app.onStats(renderStatusLine);
+    app.onError(function (message) { romFailure = message; updateRomUi(); console.error("[pce_MAC]", message); });
+    app.onLog(function (text) { if (window.PCE_MAC_LOG) window.PCE_MAC_LOG.push(text); });
+    app.onFloppyEjected(function (floppy) {
+      ejectedFloppy = floppy;
+      showMessage("The Mac ejected " + floppy.name + (floppy.modified ? " (changed: save it to keep the changes)" : ""));
+      updateFloppyUi();
+    });
+
+    // ---- run / pause / reset ----
+
+    function runPauseRequest(action, request) {
+      pendingRunPause = action;
+      updateStatus();
+      return Promise.resolve().then(request).catch(function (err) {
+        console.error("Failed to " + action + " emulation:", err);
+      }).finally(function () {
+        pendingRunPause = null;
+        updateStatus();
+      });
+    }
+
+    btnStart.addEventListener("click", function () {
+      if (pendingRunPause) return;
+      if (app.isRunning()) runPauseRequest("pause", function () { return app.pause(); });
+      else runPauseRequest("start", function () { return app.start(); });
+      focusCanvas();
+    });
+
+    btnReset.addEventListener("click", function () {
+      runPauseRequest("start", function () { return app.powerCycle(); });
+      focusCanvas();
+    });
+
+    // ---- toggles ----
+
+    function bindToggleButton(btn, onToggle) {
+      btn.addEventListener("click", function () {
+        const active = btn.classList.toggle("active");
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+        onToggle(active);
+      });
+    }
+
+    bindToggleButton(btnTurbo, function (active) { app.setTurbo(active); });
+    bindToggleButton(btnAudio, function (active) { app.setAudioEnabled(active); });
+    bindToggleButton(btnCrt, function (active) {
+      crtEnabled = active;
+      updateCrtButton();
+      app.setCrtEnabled(active);
+      writePref(KEYS.crt, active);
+    });
+
+    btnFullscreen.addEventListener("click", function () { toggleFullscreenOn(screenViewport, isViewportFullscreen); });
+    btnAppFullscreen.addEventListener("click", function () { toggleFullscreenOn(document.documentElement, isAppFullscreen); });
+
+    function setSecondaryControlsExpanded(expanded) {
+      secondaryControls.hidden = !expanded;
+      btnControlsCollapse.innerHTML = '<i class="fa-solid fa-chevron-' + (expanded ? "up" : "down") + '"></i>';
+      const label = expanded ? "Collapse the secondary toolbar controls." : "Expand the secondary toolbar controls.";
+      btnControlsCollapse.title = label;
+      btnControlsCollapse.setAttribute("aria-label", label);
+      btnControlsCollapse.setAttribute("aria-expanded", expanded ? "true" : "false");
+      resizeCrtCanvas();
+    }
+    btnControlsCollapse.addEventListener("click", function () { setSecondaryControlsExpanded(secondaryControls.hidden); });
+
+    // The RAM size restarts the machine (a brand-new Mac with the new memory).
+    ramSelect.addEventListener("change", function () {
+      const ramKB = Number(ramSelect.value);
+      writePref(KEYS.ram, ramKB);
+      runPauseRequest("start", function () { return app.configure({ ramKB: ramKB }); });
+    });
+
+    // ---- ROM ----
+
+    function rememberRomChoice(name) {
+      romChoice = name;
+      writePref(KEYS.romChoice, name);
+    }
+
+    // Switches the machine to another ROM image and starts it.
+    async function switchRom(bytes, label) {
+      romLabel = label;
+      romFailure = null;
+      delete romNotice.dataset.dismissed;
+      await app.loadRom(bytes);
+      await app.powerCycle();
+      await runPauseRequest("start", function () { return app.start(); });
+    }
+
+    async function loadRomFile(file) {
+      if (!file) return;
+      try {
+        const bytes = await readFileBytes(file);
+        const info = PCE_MACRomLibrary.describe(bytes);
+        if (!info.ok) throw new Error(file.name + ": " + info.reason);
+        const name = file.name.replace(/\.[^.]*$/, "") || file.name;
+        await romLibrary.put(name, bytes).catch(function (err) { console.error("Could not keep the ROM:", err); });
+        rememberRomChoice(name);
+        await switchRom(bytes, name);
+        showMessage(info.label);
+        await refreshRomSelect();
+      } catch (err) {
+        romFailure = err.message;
+        delete romNotice.dataset.dismissed;
+        console.error(err);
+      }
+      updateStatus();
+    }
+
+    async function chooseRom(name) {
+      if (!name) return;
+      try {
+        const record = await romLibrary.get(name);
+        if (!record) throw new Error("The ROM " + name + " is not in the library.");
+        rememberRomChoice(name);
+        await switchRom(record.bytes, name);
+      } catch (err) {
+        romFailure = err.message;
+        console.error(err);
+      }
+      await refreshRomSelect();
+      updateStatus();
+    }
+
+    romSelect.addEventListener("change", function () { chooseRom(romSelect.value); });
+    btnRemoveRom.addEventListener("click", async function () {
+      if (!romChoice) return;
+      await romLibrary.remove(romChoice);
+      rememberRomChoice("");
+      await refreshRomSelect();
+      updateStatus();
+    });
+
+    romInput.addEventListener("change", function () {
+      loadRomFile(romInput.files[0]).then(function () { romInput.value = ""; });
+    });
+    romNoticeLoad.addEventListener("click", function () { romInput.click(); });
+    romNoticeClose.addEventListener("click", function () {
+      romNotice.dataset.dismissed = "true";
+      romNotice.hidden = true;
+    });
+
+    // ---- floppy ----
+
+    diskInput.addEventListener("change", async function () {
+      const file = diskInput.files[0];
+      if (!file) return;
+      try {
+        const result = await app.mountFloppy(0, await readFileBytes(file), file.name);
+        if (!result || !result.ok) throw new Error("The Mac cannot use " + file.name + " (not an 800K or 400K floppy image)");
+        ejectedFloppy = null;
+        showMessage("Inserted " + file.name);
+      } catch (err) {
+        showMessage(err.message);
+        console.error("Could not insert the floppy:", err);
+      }
+      diskInput.value = "";
+      updateStatus();
+      focusCanvas();
+    });
+
+    btnSaveFloppy.addEventListener("click", async function () {
+      const floppy = (await app.flushFloppy(0)) || ejectedFloppy;
+      if (!floppy) return;
+      downloadBytes(floppy.bytes, floppy.name);
+      updateStatus();
+    });
+
+    // ---- keyboard ----
+
+    function pointerLocked() { return document.pointerLockElement === canvas; }
+    function inputActive() { return pointerLocked() || document.activeElement === canvas; }
+
+    document.addEventListener("keydown", function (e) {
+      if (!inputActive() || e.repeat || !window.PCE_MACKeymap.pceKeyName(e.code)) return;
+      e.preventDefault();
+      app.onKeyDown(e.code);
+    });
+    document.addEventListener("keyup", function (e) {
+      if (!window.PCE_MACKeymap.pceKeyName(e.code)) return;
+      if (inputActive()) e.preventDefault();
+      app.onKeyUp(e.code);
+    });
+    window.addEventListener("blur", function () { releaseInput(); });
+
+    // ---- mouse (Pointer Lock); the Mac has one button ----
+
+    let mouseButtons = 0;
+
+    function releaseInput() {
+      app.releaseAllKeys();
+      if (mouseButtons) {
+        mouseButtons = 0;
+        app.mouse(0, 0, 0);
+      }
+    }
+
+    function requestMouseCapture() {
+      if (!app.isRunning() || pointerLocked()) return;
+      const p = canvas.requestPointerLock({ unadjustedMovement: true });
+      if (p && p.catch) p.catch(function () { canvas.requestPointerLock(); });
+    }
+
+    function syncMouseButton() {
+      const locked = pointerLocked();
+      btnMouse.classList.toggle("active", locked);
+      btnMouse.setAttribute("aria-pressed", String(locked));
+      btnMouse.title = locked ? "Mouse captured. Press Esc to release it." : "Capture the mouse for the emulated Mac (Esc releases it).";
+    }
+
+    btnMouse.addEventListener("click", function () {
+      if (pointerLocked()) document.exitPointerLock();
+      else { focusCanvas(); requestMouseCapture(); }
+    });
+    canvas.addEventListener("click", function (e) {
+      focusCanvas();
+      if (e.pointerType === "touch") return;      // touch uses the trackpad mode below
+      requestMouseCapture();
+    });
+    document.addEventListener("pointerlockchange", function () {
+      if (!pointerLocked()) releaseInput();
+      syncMouseButton();
+    });
+    document.addEventListener("mousemove", function (e) {
+      if (pointerLocked()) app.mouse(e.movementX, e.movementY, mouseButtons);
+    });
+    // Every host button is the Mac's one button.
+    function onMouseButton(e, down) {
+      if (!pointerLocked()) return;
+      mouseButtons = down ? 1 : 0;
+      e.preventDefault();
+      app.mouse(0, 0, mouseButtons);
+    }
+    document.addEventListener("mousedown", function (e) { onMouseButton(e, true); });
+    document.addEventListener("mouseup", function (e) { onMouseButton(e, false); });
+    canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+
+    // ---- touch: the screen works as a trackpad ----
+
+    const touch = { id: null, lastX: 0, lastY: 0, startX: 0, startY: 0, startTime: 0, moved: false };
+
+    function macRatio() {
+      const rect = canvas.getBoundingClientRect();
+      return { x: SCREEN_W / Math.max(1, rect.width), y: SCREEN_H / Math.max(1, rect.height) };
+    }
+
+    canvas.addEventListener("pointerdown", function (e) {
+      if (e.pointerType !== "touch" || touch.id !== null) return;
+      e.preventDefault();
+      canvas.setPointerCapture(e.pointerId);
+      Object.assign(touch, {
+        id: e.pointerId, lastX: e.clientX, lastY: e.clientY, startX: e.clientX, startY: e.clientY,
+        startTime: performance.now(), moved: false,
+      });
+    });
+    canvas.addEventListener("pointermove", function (e) {
+      if (e.pointerType !== "touch" || e.pointerId !== touch.id) return;
+      e.preventDefault();
+      if (Math.hypot(e.clientX - touch.startX, e.clientY - touch.startY) > TAP_MAX_MOVE_PX) touch.moved = true;
+      const r = macRatio();
+      app.mouse((e.clientX - touch.lastX) * r.x, (e.clientY - touch.lastY) * r.y, 0);
+      touch.lastX = e.clientX;
+      touch.lastY = e.clientY;
+    });
+    function endTouch(e) {
+      if (e.pointerType !== "touch" || e.pointerId !== touch.id) return;
+      const quick = performance.now() - touch.startTime < TAP_MAX_MS;
+      if (e.type === "pointerup" && quick && !touch.moved) {
+        app.mouse(0, 0, 1);
+        setTimeout(function () { app.mouse(0, 0, 0); }, CLICK_HOLD_MS);
+      }
+      touch.id = null;
+    }
+    canvas.addEventListener("pointerup", endTouch);
+    canvas.addEventListener("pointercancel", endTouch);
+
+    // ---- start ----
+
+    function cleanup() {
+      if (didCleanup) return;
+      didCleanup = true;
+      app.dispose();
+    }
+    window.addEventListener("beforeunload", cleanup);
+
+    updateStatus();
+    syncMouseButton();
+    renderStatusLine(null);
+    try {
+      await app.ready;
+      updateStatus();
+      if (app.hasRom()) runPauseRequest("start", function () { return app.start(); });
+    } catch (err) {
+      romFailure = err.message;
+      updateStatus();
+    }
+    return app;
+  }
+
+  window.PCE_MACUI = { boot: boot };
+})();

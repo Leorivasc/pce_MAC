@@ -41,8 +41,10 @@ a Windows drive the build works in `~/.cache/pce_mac_build/` and copies the core
 
 | Suite | Command | Time |
 |---|---|---|
-| Core in Node (19 tests) | `node tests/core/core.test.js` | ~6 s |
-| Library (2 files) | `for t in mac_config build_script; do node tests/library/$t.test.js \|\| exit 1; done` | seconds |
+| Core in Node (30 tests) | `node tests/core/core.test.js` | ~15 s |
+| Machine wrapper in Node (12 tests) | `node tests/core/mac_app.test.js` | ~5 s |
+| Library (5 files) | `for t in mac_config build_script serve keymap rom_library; do node tests/library/$t.test.js \|\| exit 1; done` | seconds |
+| Page in real Chrome (17 tests) | `node tests/browser/browser.test.js` | ~1 min |
 
 - **One test:** `--only=<part of its name>`, for example
   `node tests/core/core.test.js --only="Finder"`.
@@ -50,7 +52,9 @@ a Windows drive the build works in `~/.cache/pce_mac_build/` and copies the core
 - Core tests marked "needs the ROM" / "needs the System disk" print `NOT RUN` when
   `roms/user/` is empty (see `roms/user/README.md`). `NOT RUN` is not a pass: say so in
   your summary.
-- New suites (automation, browser) are added to this table as the port brings them in.
+- Browser tests need Chrome or Chromium (`CHROME=/path/to/browser` if it is not on the
+  `PATH`).
+- New suites (automation) are added to this table as the port brings them in.
 
 If these commands don't work or tests are missing, tell me instead of guessing.
 

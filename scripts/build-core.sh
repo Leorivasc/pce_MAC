@@ -94,7 +94,7 @@ EXPORTS="$EXPORTS,_malloc,_free"
 
 # shellcheck disable=SC2086
 emcc $CFLAGS $OBJS "$BUILD_DIR/mac_glue.o" -lm -o "$STAGE_DIR/pce_mac_core.js" \
-  --no-entry -Wl,--wrap=time \
+  --no-entry -Wl,--wrap=time -Wl,--wrap=iwm_drv_save \
   -sMODULARIZE=1 -sEXPORT_NAME=PCE_MACCoreFactory \
   -sENVIRONMENT=web,worker,node \
   -sALLOW_MEMORY_GROWTH=1 -sFORCE_FILESYSTEM=1 \

@@ -76,6 +76,7 @@ async function createCore(options) {
     M: M,
     rc: rc,
     log: logLines,
+    floppyFiles: floppyFiles,
     version: function () { return M._pce_mac_version(); },
     init: function (text) { return withStr(text, function (p) { return M._pce_mac_init(p); }); },
     reset: function () { M._pce_mac_reset(); },
@@ -104,6 +105,14 @@ async function createCore(options) {
     msg: function (msg, val) {
       return withStr(msg, function (pm) { return withStr(val || "", function (pv) { return M._pce_mac_msg(pm, pv); }); });
     },
+    // Floppies. drive: 0 (internal) or 1 (external). Paths are in the module's file system.
+    diskInsert: function (drive, file) { return withStr(file, function (p) { return M._pce_mac_disk_insert(drive, p); }); },
+    diskEject: function (drive) { return M._pce_mac_disk_eject(drive); },
+    diskFlush: function (drive) { return M._pce_mac_disk_flush(drive); },
+    diskModified: function (drive) { return M._pce_mac_disk_modified(drive); },
+    diskInserted: function (drive) { return M._pce_mac_disk_inserted(drive); },
+    writeFile: function (file, bytes) { M.FS.writeFile(file, bytes); },
+    readFile: function (file) { return Buffer.from(M.FS.readFile(file)); },
     audio: function () {
       const n = M._pce_mac_audio_count();
       const samples = Int16Array.from(new Int16Array(M.HEAPU8.buffer, M._pce_mac_audio_buf(), n));

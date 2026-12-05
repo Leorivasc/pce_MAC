@@ -28,16 +28,33 @@ Copyright (C) James Friend. License: GPL v2. Fork used:
 PCE_MAC starts from pce_ST (an Atari ST emulator for the browser, GPL v2, by Leo
 Rivas), commit `a6b7805453fa3a33a6822e71ac83ee90c77fe49f`. Taken so far: the design of
 the core glue and of its build script (`core/mac_glue.c`, `scripts/build-core.sh`,
-`scripts/build_dirs.sh`), the test harness design and the build-script tests. A
-read-only copy of its source is kept in `reference/pce_ST/` for the port; what is
-copied from it into the project is listed in `implementation/PORTING.md`. pce_ST's
-shell itself comes from jsA8E (GPL v2, by Leo Rivas, based on A8E by AnimaInCorpore
-and Sascha Springer); its third-party parts (Font Awesome, fonts, CRT shader) are
-listed in `reference/pce_ST/NOTICE.md` and will be listed here when they are copied.
+`scripts/build_dirs.sh`), the test harness design and the build-script tests; the web
+shell of the first page (`web/`: the page, its styles, the worker, the machine wrapper,
+the proxy, the renderers, the audio worklet, the ROM library), the development server
+(`scripts/serve.js`) and the browser test client (`tests/browser/cdp.js`). A read-only
+copy of its source is kept in `reference/pce_ST/` for the port; what is copied from it
+into the project is listed in `implementation/PORTING.md`. pce_ST's shell itself comes
+from jsA8E (GPL v2, by Leo Rivas, based on A8E by AnimaInCorpore and Sascha Springer).
+
+## Font Awesome Free
+
+Icons of the interface, `web/vendor/fontawesome/` (version 6.5.1,
+<https://fontawesome.com>). Icons: CC BY 4.0; fonts: SIL OFL 1.1; code: MIT. See
+`web/vendor/fontawesome/LICENSE.txt`.
+
+## Exo 2 and Roboto Condensed
+
+Fonts of the interface, `web/vendor/fonts/` (Latin subsets, from Google Fonts).
+License: SIL Open Font License 1.1.
+
+## CRT shader
+
+`web/js/render/shaders/crt.frag.glsl` is based on the CRT shader by Timothy Lottes
+(public domain), as adapted in jsA8E and pce_ST, changed here to a monochrome tube.
 
 ## Project code
 
-`core/`, `scripts/` and `tests/` are this project's code, under GPL v2.
+`core/`, `web/`, `scripts/` and `tests/` are this project's code, under GPL v2.
 `core/mac_glue.c` is a derivative work of PCE's `src/arch/macplus/main.c` (same
 symbols, same license).
 

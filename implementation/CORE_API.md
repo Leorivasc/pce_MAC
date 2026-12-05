@@ -5,8 +5,9 @@ The core is `build/out/pce_mac_core.js` + `pce_mac_core.wasm`, an Emscripten mod
 memory. The functions are in `core/mac_glue.c`; every `pce_mac_*` name in that file is
 exported automatically by `scripts/build-core.sh`. JS calls them as `Module._pce_mac_*`.
 
-Interface version: **1** (`pce_mac_version`). Increase it when a function is added or
-changes, and update the version test.
+Interface version: **2** (`pce_mac_version`). Increase it when a function is added or
+changes, and update the version test. 1 = phase 1; 2 = floppy functions
+(`pce_mac_disk_*`).
 
 ## General rules
 
@@ -71,11 +72,42 @@ ahead of emulated time, so this adds no latency.
 | `unsigned pce_mac_key_from_name(const char *name)` | PCE key code from its name (`"a"`, `"Return"`, `"AltLeft"`...); 0 if unknown. On the Mac Plus keyboard **Command is `AltLeft`**. Hold a key for a few frames so the ROM sees it. |
 | `void pce_mac_mouse(int dx, int dy, unsigned buttons)` | Relative motion and the button (bit 0). The System applies its own mouse acceleration, so large single steps move further than asked; move in small steps, one per frame. |
 
+## Floppies
+
+`drive` is 0 (internal) or 1 (external). Image files are in `Module.FS`.
+
+| Function | Description |
+|---|---|
+| `int pce_mac_disk_insert(unsigned drive, const char *path)` | Puts the image into an empty drive; the Mac sees it at once. 0 = inserted, 1 = unknown drive, 2 = the drive has a floppy, 3 = the file cannot be opened or the IWM cannot use it. |
+| `int pce_mac_disk_eject(unsigned drive)` | The host takes the floppy out (also one that the Mac already ejected). The Mac's changes are written to the file first. 0 = done, 1 = no floppy or unknown drive. |
+| `int pce_mac_disk_flush(unsigned drive)` | Writes the Mac's changes to the file now, without an eject. 0 = saved or nothing changed, 1 = no floppy or the save failed, 2 = the IWM is writing to this drive (step a little and try again). An unchanged floppy keeps its file byte for byte. |
+| `int pce_mac_disk_modified(unsigned drive)` | 1 if there are changes that are not in the file yet. It stays 1 after the Mac ejects the floppy, until a flush or a host eject. |
+| `int pce_mac_disk_inserted(unsigned drive)` | 1 if the drive has a floppy. It goes to 0 when the Mac ejects it (Finder "Eject", for example). |
+
+How the page uses them:
+
+- **The Mac ejects a floppy** (`disk_inserted` goes from 1 to 0): the floppy stays in
+  PCE's disk list, so the page can still `disk_flush` it and read the file. Then it calls
+  `disk_eject` to take it away.
+- **Save while the Mac runs:** `disk_flush`, then read the file. Retry on 2.
+- **Change floppies:** `disk_eject` (it saves), read the old file, write the new one,
+  `disk_insert`. The Mac Plus has no eject button: taking out a floppy that the Mac is
+  using is like pulling it out by force; the Mac asks for it back.
+
+Formats (PCE knows the format from the file's contents and its name):
+
+- **DiskCopy 4.2** (`.image`): tested, also blank (all zeros) images.
+- **Raw 400K/800K** (`.img`, `.dsk`, ...): loaded only when the image has an HFS (`BD`) or
+  MFS (`0xD2D7`) signature at offset 1024. Without one (for example a blank raw image)
+  PCE opens it as a plain block device, and the IWM cannot load that: insert returns 3.
+  Give such images a DiskCopy header (`NOTES.md`, finding 7).
+
 ## Messages
 
 `int pce_mac_msg(const char *msg, const char *val)` sends a PCE message (PCE's
-`src/arch/macplus/msg.c`), for example `emu.reset`, `disk.eject`, `disk.insert`,
-`emu.mac.insert`. 0 = accepted. Disk changes at run time are **not tested yet**.
+`src/arch/macplus/msg.c`), for example `emu.reset`. 0 = accepted. For floppies use the
+`pce_mac_disk_*` functions, not PCE's `disk.*` messages: those do not know about the
+glue's save tracking.
 
 ## State and debugging
 
@@ -111,6 +143,8 @@ Useful low-memory globals once the System runs: `Time` (`0x20C`, seconds since
 
 ## What is not linked from PCE
 
-`src/arch/macplus/main.c` (replaced by the glue) and the SDL code. `cmd_68k.c` (the
+`src/arch/macplus/main.c` (replaced by the glue) and the SDL code. The link wraps two
+PCE functions: `time` (fixed clock) and `iwm_drv_save` (the glue sees every write-back of
+a floppy, so it commits files only when they changed). `cmd_68k.c` (the
 monitor commands) is linked but compiled **without** `EMSCRIPTEN`, because its browser
 main loop needs SDL; the loop is not used.

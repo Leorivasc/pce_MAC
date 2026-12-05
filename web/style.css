@@ -1,0 +1,722 @@
+/* pce_MAC page styles. Taken from the shell this project was ported from (its default
+   "CyberDeck" theme), reduced to the elements of this page. */
+@import url("vendor/fonts/fonts.css");
+
+:root {
+  color-scheme: dark;
+  --bg: #0d1117;
+  --panel: #161d2b;
+  --panel2: #131a26;
+  --text: #e6eefc;
+  --muted: #9db0d3;
+  --border: rgba(255, 255, 255, 0.09);
+  --accent: #5cc8ff;
+  --accent-rgb: 92, 200, 255;
+  --topbar-start: #1a2336;
+  --topbar-end: #0d1117;
+  --toolbar-start: rgba(25, 34, 52, 0.94);
+  --toolbar-end: rgba(16, 23, 36, 0.94);
+  --toolbar-input: rgba(8, 12, 20, 0.92);
+  --toolbar-group: rgba(8, 12, 20, 0.55);
+  --editor-input-bg: #061323;
+  --editor-bg: #0a1220;
+  --editor-gutter-bg: #08111e;
+  --snapshot-bg: #0f1725;
+  --snapshot-card-bg: rgba(255, 255, 255, 0.02);
+
+  /* Semantic state colors */
+  --state-ok: #4ade80;
+  --state-err: #f87171;
+  --danger: #c84030;
+
+  /* Font-size scale */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-base: 13px;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial,
+    "Apple Color Emoji", "Segoe UI Emoji";
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.topbar {
+  position: relative;
+  z-index: 200;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, var(--topbar-start), var(--topbar-end));
+  gap: 12px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.brand .title {
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  line-height: 1.2;
+}
+
+.brand .titleRow {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.brandHelp {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--muted);
+  cursor: help;
+  vertical-align: baseline;
+}
+
+.brandHelp i {
+  font-size: 14px;
+}
+
+.brandHelp:focus-visible,
+.brandHelp:hover {
+  color: var(--accent);
+  outline: none;
+}
+
+.brandTooltip {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  min-width: 280px;
+  max-width: min(90vw, 420px);
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  text-align: left;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease-in;
+  z-index: 10;
+}
+
+.brandTooltip strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.brandTooltip em {
+  color: var(--muted);
+  font-style: italic;
+  opacity: 0.85;
+}
+
+.brandTooltip .tt-meta {
+  font-size: var(--fs-xs);
+  opacity: 0.75;
+}
+
+.brandTooltip .tt-section {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.brandTooltip .tt-heading {
+  display: block;
+  margin-bottom: 4px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--accent);
+}
+
+.brandTooltip .tt-row {
+  display: flex;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.brandTooltip .tt-key {
+  flex-shrink: 0;
+  min-width: 100px;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.brandTooltip .tt-icons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.brandTooltip .tt-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+@media (max-width: 600px) {
+  .brandTooltip {
+    font-size: var(--fs-base);
+    line-height: 1.6;
+    padding: 16px;
+    max-width: 92vw;
+  }
+  .brandTooltip .tt-key {
+    min-width: 90px;
+  }
+}
+
+.brandHelp:focus-visible .brandTooltip,
+.brandHelp:hover .brandTooltip {
+  opacity: 1;
+}
+
+.controls {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  flex: 1 1 520px;
+  min-width: min(100%, 420px);
+}
+
+.controlsPrimary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.primaryControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.controlsSecondary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.controlsSecondary[hidden] {
+  display: none;
+}
+
+.iconControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.iconControls button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+
+.toolbarSelectWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: linear-gradient(180deg, var(--toolbar-start), var(--toolbar-end));
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+
+.toolbarSelectWrap span {
+  color: var(--muted);
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
+.toolbarSelect {
+  min-width: 84px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--toolbar-input);
+  color: var(--text);
+  font: inherit;
+  padding: 8px 10px;
+}
+
+.toolbarSelectWide {
+  min-width: 160px;
+}
+
+.toolbarSelect:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.iconControlsPrimary {
+  gap: 6px;
+}
+
+.primaryControls > .primaryIconBtn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+
+.toolbarCollapseBtn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+.toolbarCollapseBtn:focus-visible {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--border);
+}
+
+@media (hover: hover) {
+  .toolbarCollapseBtn:hover:not(:disabled) {
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.04);
+    border-color: var(--border);
+  }
+}
+
+button {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+button i {
+  font-size: 16px;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.primaryIconBtn.pending:disabled {
+  opacity: 1;
+  color: var(--accent);
+  border-color: rgba(var(--accent-rgb), 0.65);
+  background: rgba(var(--accent-rgb), 0.12);
+  cursor: wait;
+}
+
+button:active:not(:disabled) {
+  border-color: rgba(var(--accent-rgb), 0.55);
+  background: rgba(var(--accent-rgb), 0.12);
+}
+
+.romNotice[hidden] {
+  display: none;
+}
+
+.romNotice {
+  position: fixed;
+  z-index: 500;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: clamp(24px, 10vh, 88px) 16px 24px;
+  background: rgba(5, 8, 14, 0.68);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+.romNoticeCard {
+  position: relative;
+  width: min(100%, 500px);
+  padding: 24px;
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
+  border-radius: 12px;
+  background: linear-gradient(180deg, #1a2538, #121a29);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  color: var(--text);
+}
+
+.romNoticeClose {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+}
+
+.romNoticeClose:hover:not(:disabled),
+.romNoticeClose:focus-visible {
+  color: var(--text);
+  border-color: var(--border);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.romNoticeHeading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-right: 34px;
+}
+
+.romNoticeHeading > i {
+  color: var(--accent);
+  font-size: 20px;
+}
+
+.romNoticeHeading h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.romNoticeCard p {
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-base);
+  line-height: 1.5;
+}
+
+.romNoticeActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.romNoticeAction {
+  flex: 1 1 180px;
+  gap: 8px;
+  min-height: 42px;
+  border-color: rgba(var(--accent-rgb), 0.45);
+  background: rgba(var(--accent-rgb), 0.12);
+}
+
+.romNoticeAction:hover:not(:disabled),
+.romNoticeAction:focus-visible {
+  border-color: var(--accent);
+  background: rgba(var(--accent-rgb), 0.2);
+}
+
+.romNoticeHint {
+  font-size: var(--fs-sm) !important;
+  opacity: 0.85;
+}
+
+@media (hover: hover) {
+  button:hover:not(:disabled) {
+    border-color: rgba(255, 255, 255, 0.18);
+  }
+}
+
+/* Toggle buttons */
+.toggle-btn {
+  opacity: 0.5;
+  transition: opacity 0.15s, border-color 0.15s;
+}
+
+.toggle-btn.active {
+  opacity: 1;
+  border-color: var(--border);
+}
+
+@media (hover: hover) {
+  .toggle-btn:hover:not(:disabled) {
+    opacity: 1;
+  }
+}
+
+/* Turbo badge - only show when active */
+.turbo-stack {
+  position: relative;
+}
+
+.turbo-badge {
+  display: none;
+  position: absolute;
+  right: -0.18em;
+  bottom: -0.14em;
+  font-size: 0.65em;
+  line-height: 1;
+  color: #ef4444;
+}
+
+.toggle-btn.active .turbo-badge {
+  display: inline-block;
+}
+
+/* Audio icons - swap based on state */
+.audio-off {
+  display: none;
+}
+
+.toggle-btn:not(.active) .audio-off {
+  display: inline;
+}
+
+.toggle-btn:not(.active) .audio-on {
+  display: none;
+}
+
+.crt-stack {
+  position: relative;
+}
+
+.crt-off-mark {
+  display: none;
+  position: absolute;
+  right: -0.04em;
+  bottom: -0.08em;
+  font-size: 0.8em;
+  color: #ef4444;
+}
+
+.toggle-btn:not(.active) .crt-off-mark {
+  display: inline;
+}
+
+.layout {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 14px;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  gap: 10px;
+}
+
+.screenPanel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+}
+
+.screenViewport {
+  width: 100%;
+  min-width: 0;
+  min-height: 1px;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: transparent;
+  position: relative;
+}
+
+.screenOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  pointer-events: none;
+}
+
+/* NOTE: these must be SEPARATE rules. A selector list is invalidated in full if
+   any selector in it is unknown to the browser, so grouping :fullscreen with the
+   prefixed :-webkit-full-screen would drop the whole rule in Firefox (and the
+   reverse in older WebKit). Keep one rule per pseudo-class. */
+.screenViewport:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  min-height: 100vh;
+  background: #000;
+  padding: 0;
+}
+.screenViewport:-webkit-full-screen {
+  width: 100vw;
+  height: 100vh;
+  min-height: 100vh;
+  background: #000;
+  padding: 0;
+}
+html:fullscreen {
+  background: var(--bg);
+}
+html:-webkit-full-screen {
+  background: var(--bg);
+}
+
+/* The Mac Plus screen: 512 x 342 square pixels. ui.js sets the exact size. */
+canvas {
+  display: block;
+  flex: 0 0 auto;
+  image-rendering: pixelated;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: #000;
+  outline: none;
+  will-change: transform;
+  touch-action: none;
+}
+
+canvas.crtEnabled {
+  image-rendering: auto;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+}
+
+canvas.crtEnabled.crtDisabled {
+  image-rendering: pixelated;
+}
+
+.fileBtn {
+  position: relative;
+  cursor: pointer;
+  display: inline-flex;
+}
+
+.fileBtn input[type="file"] {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.fileBtn span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: var(--fs-sm);
+  transition: border-color 0.15s;
+  white-space: nowrap;
+}
+
+.fileBtn:hover span {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.fileBtnPrimary span {
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: var(--fs-base);
+  font-weight: 600;
+}
+
+.diskOpenBtn span {
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  background: rgba(8, 12, 20, 0.45);
+  color: var(--muted);
+  font-weight: 500;
+  justify-content: center;
+}
+
+.diskOpenBtn span > .fa-floppy-disk {
+  color: var(--muted);
+  font-size: 16px;
+}
+
+.diskOpenBtn:hover span {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.rom-status-led {
+  display: inline-block;
+  width: 18px;
+  min-width: 18px;
+  height: 18px;
+  background-image: url("assets/leds.png");
+  background-repeat: no-repeat;
+  background-size: 72.33px 24px;
+  background-position: -53px center;
+  vertical-align: middle;
+}
+
+.rom-status-led.loaded {
+  background-position: -18px center;
+}
+
+.romName {
+  font-weight: inherit;
+}
+
+.statusLine {
+  position: absolute;
+  left: 8px;
+  bottom: 6px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font: 12px/1.4 "Roboto Condensed", sans-serif;
+  color: rgba(255, 255, 255, 0.8);
+  background: rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.statusLine:empty {
+  display: none;
+}
+
+@media (max-width: 980px) {
+  .controls {
+    width: 100%;
+    min-width: 0;
+  }
+}

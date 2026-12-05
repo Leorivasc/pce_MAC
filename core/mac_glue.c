@@ -24,20 +24,24 @@
 #include <arch/macplus/main.h>
 #include <arch/macplus/macplus.h>
 #include <arch/macplus/msg.h>
+#include <arch/macplus/iwm.h>
+#include <arch/macplus/iwm-io.h>
 
 #include <cpu/e68000/e68000.h>
 #include <devices/memory.h>
+#include <drivers/block/block.h>
 #include <drivers/sound/sound.h>
 #include <drivers/video/terminal.h>
 #include <lib/log.h>
 #include <lib/monitor.h>
+#include <lib/msgdsk.h>
 #include <lib/path.h>
 #include <lib/sysdep.h>
 #include <libini/libini.h>
 
 
 /* Version of this interface. It changes when a function is added or changes. */
-#define GLUE_VERSION 1
+#define GLUE_VERSION 2
 
 /* Safety limit for pce_mac_step_frame: two frames' worth of clocks (130 240 each). */
 #define GLUE_GUARD_CYCLES 300000ULL
@@ -434,6 +438,190 @@ EMSCRIPTEN_KEEPALIVE
 int pce_mac_msg (const char *msg, const char *val)
 {
 	return (mac_set_msg (par_sim, msg, (val != NULL) ? val : ""));
+}
+
+
+/*
+ * Floppies. drive: 0 (internal) or 1 (external). The IWM keeps a GCR copy of the
+ * floppy in memory. It writes the copy back to PCE's disk when the floppy is
+ * ejected (by the Mac or by the host), and PCE's disk writes its file on "commit".
+ * A floppy that the Mac ejected stays in PCE's disk list until the host takes it
+ * away (pce_mac_disk_eject) or inserts another one, so the host can still save it.
+ *
+ * PCE's "commit" writes the file even when nothing changed. The glue sees every
+ * write-back from the IWM to PCE's disk (link step: --wrap=iwm_drv_save) and
+ * commits only when there was one, so an unchanged floppy keeps its file as it was.
+ */
+static char glue_unsaved[MAC_IWM_DRIVES];
+
+int __real_iwm_drv_save (mac_iwm_drive_t *drv);
+
+int __wrap_iwm_drv_save (mac_iwm_drive_t *drv)
+{
+	int r;
+
+	r = __real_iwm_drv_save (drv);
+
+	if ((r == 0) && (drv->drive < MAC_IWM_DRIVES)) {
+		glue_unsaved[drv->drive] = 1;
+	}
+
+	return (r);
+}
+
+static
+mac_iwm_drive_t *glue_drive (unsigned drive)
+{
+	if ((par_sim == NULL) || (drive > 1)) {
+		return (NULL);
+	}
+
+	return (&par_sim->iwm.drv[drive]);
+}
+
+/* Removes the floppy of a drive from PCE's disk list (its file is written if needed). */
+static
+void glue_disk_remove (mac_iwm_drive_t *drv)
+{
+	disk_t *dsk;
+
+	if (drv->disk_inserted) {
+		mac_iwm_flush_disk (&par_sim->iwm, drv->diskid);
+	}
+
+	if ((dsk = dsks_get_disk (par_sim->dsks, drv->diskid)) != NULL) {
+		if (glue_unsaved[drv->drive]) {
+			dsk_commit (dsk);
+		}
+
+		dsks_rmv_disk (par_sim->dsks, dsk);
+		dsk_del (dsk);
+	}
+
+	glue_unsaved[drv->drive] = 0;
+}
+
+/*
+ * Inserts the image file path into an empty drive; the Mac sees it at once.
+ * Returns 0 if inserted, 1 for an unknown drive, 2 if the drive has a floppy,
+ * 3 if the file cannot be opened or is not a floppy the IWM can use.
+ */
+EMSCRIPTEN_KEEPALIVE
+int pce_mac_disk_insert (unsigned drive, const char *path)
+{
+	mac_iwm_drive_t *drv;
+
+	if ((drv = glue_drive (drive)) == NULL) {
+		return (1);
+	}
+
+	if (drv->disk_inserted) {
+		return (2);
+	}
+
+	glue_disk_remove (drv);
+
+	if (msg_dsk_emu_disk_insert (path, par_sim->dsks, drv->diskid)) {
+		return (3);
+	}
+
+	mac_iwm_insert (&par_sim->iwm, drive);
+
+	if (drv->disk_inserted == 0) {
+		glue_disk_remove (drv);
+		return (3);
+	}
+
+	return (0);
+}
+
+/*
+ * The host takes the floppy out of the drive, also one that the Mac already
+ * ejected. Changes are written to the file first. Returns 0 if a floppy was
+ * taken out, 1 if there was none or the drive is unknown.
+ */
+EMSCRIPTEN_KEEPALIVE
+int pce_mac_disk_eject (unsigned drive)
+{
+	mac_iwm_drive_t *drv;
+
+	if ((drv = glue_drive (drive)) == NULL) {
+		return (1);
+	}
+
+	if (!drv->disk_inserted && (dsks_get_disk (par_sim->dsks, drv->diskid) == NULL)) {
+		return (1);
+	}
+
+	glue_disk_remove (drv);
+
+	return (0);
+}
+
+/*
+ * Writes the Mac's changes to the floppy's file now, without ejecting it, so that
+ * the host can read the file. Returns 0 if saved (or nothing had changed), 1 if
+ * there is no floppy or the save failed, 2 if the IWM is writing to this drive
+ * (run some more emulated time and try again).
+ */
+EMSCRIPTEN_KEEPALIVE
+int pce_mac_disk_flush (unsigned drive)
+{
+	mac_iwm_drive_t *drv;
+	disk_t          *dsk;
+
+	if ((drv = glue_drive (drive)) == NULL) {
+		return (1);
+	}
+
+	if ((dsk = dsks_get_disk (par_sim->dsks, drv->diskid)) == NULL) {
+		return (1);
+	}
+
+	if (par_sim->iwm.writing && (par_sim->iwm.curdrv == drv)) {
+		return (2);
+	}
+
+	if (drv->dirty && (drv->img != NULL)) {
+		if (iwm_drv_save (drv)) {
+			return (1);
+		}
+	}
+
+	if (glue_unsaved[drive]) {
+		if (dsk_commit (dsk)) {
+			return (1);
+		}
+
+		glue_unsaved[drive] = 0;
+	}
+
+	return (0);
+}
+
+/*
+ * 1 if the floppy has changes that are not in its file yet: the Mac wrote to it
+ * since the last flush. It stays 1 after the Mac ejects the floppy, until a flush.
+ */
+EMSCRIPTEN_KEEPALIVE
+int pce_mac_disk_modified (unsigned drive)
+{
+	mac_iwm_drive_t *drv;
+
+	drv = glue_drive (drive);
+
+	return ((drv != NULL) && (drv->dirty || glue_unsaved[drive]));
+}
+
+/* 1 if the drive has a floppy. It goes to 0 when the Mac ejects it. */
+EMSCRIPTEN_KEEPALIVE
+int pce_mac_disk_inserted (unsigned drive)
+{
+	mac_iwm_drive_t *drv;
+
+	drv = glue_drive (drive);
+
+	return ((drv != NULL) && drv->disk_inserted);
 }
 
 

@@ -1,0 +1,503 @@
+// PCE_MACApp: the machine as the shell sees it. It runs inside the emulation
+// worker and wraps the WASM core (pce_mac_core) with: the run loop at real-time
+// pace (or faster), video rendering, audio output, keyboard/mouse input, floppy
+// media and debugging access. The main thread talks to it through
+// js/core/app_proxy.js and emulator_worker.js.
+//
+// Usage (inside the worker):
+//   const app = await PCE_MACApp.create({ canvas, audioPort, rom, config, onEvent });
+//   app.start();
+// It also runs in Node without a canvas (tests/core/mac_app.test.js): the globals
+// PCE_MACCoreFactory, PCE_MACConfig and PCE_MACKeymap must be set first.
+(function (root) {
+  "use strict";
+
+  const MAC_CPU_CLOCK = 7833600;       // clock units per emulated second
+  const CORE_API_VERSION = 2;          // see pce_mac_version in core/mac_glue.c
+  const MAX_CATCHUP_MS = 100;          // never emulate more than 100 ms at once
+  const MAX_WORK_MS = 50;              // cut a tick short after this much work
+  const TURBO_WORK_MS = 12;            // working time per tick at maximum speed
+  const STATS_INTERVAL_MS = 500;
+  const TURBO_PAINT_INTERVAL_MS = 100;  // at maximum speed the picture is refreshed 10 times a second
+  const DEFAULT_CONFIG = { ramKB: 4096 };
+
+  function withStr(M, text, fn) {
+    const n = M.lengthBytesUTF8(text) + 1;
+    const p = M._malloc(n);
+    M.stringToUTF8(text, p, n);
+    try { return fn(p); } finally { M._free(p); }
+  }
+
+  function toBytes(data) {
+    if (!data) return null;
+    if (data instanceof Uint8Array) return data;
+    if (data instanceof ArrayBuffer) return new Uint8Array(data);
+    if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    if (Array.isArray(data)) return Uint8Array.from(data);
+    return null;
+  }
+
+  // PCE knows an image's format from its file name: raw images keep a raw name, all the
+  // others are mounted as DiskCopy 4.2 (".image").
+  function floppyFileName(drive, name) {
+    return "/disks/fd" + drive + (/\.(img|dsk|raw)$/i.test(name || "") ? ".img" : ".image");
+  }
+
+  async function create(opts) {
+    const options = opts || {};
+    const emit = typeof options.onEvent === "function" ? options.onEvent : function () {};
+    const canvas = options.canvas;
+    const coreDir = options.coreDir || "../build/out/";   // where pce_mac_core.wasm is
+    let audioPort = options.audioPort || null;
+    let rom = toBytes(options.rom);
+    let config = Object.assign({}, DEFAULT_CONFIG, options.config || {});
+
+    let M = null;                      // the core module instance
+    let renderer = null;
+    let running = false;
+    let turbo = !!options.turbo;
+    let audioEnabled = options.audioEnabled !== false;
+    let crtEnabled = options.crtEnabled !== false;
+    let timer = 0;
+    let lastTick = 0;
+    let budgetMs = 0;
+    let lastDrawnFrame = -1;
+    let bootToken = 0;
+    let keyCache = Object.create(null);
+    let stats = { windowStart: 0, frames: 0, emulatedMs: 0 };
+    let lastStats = null;
+    let disposed = false;
+    let lastModified = "";
+    // { name, bytes, file } for the internal (0) and the external (1) drive.
+    const floppies = [null, null];
+
+    // ---- state reporting ----
+
+    function isModified(drive) { return !!(M && floppies[drive] && M._pce_mac_disk_modified(drive)); }
+
+    function snapshotState() {
+      return {
+        ready: !!M,
+        running: running,
+        turbo: turbo,
+        audioEnabled: audioEnabled,
+        crtEnabled: crtEnabled,
+        romLoaded: !!rom,
+        config: Object.assign({}, config),
+        video: M ? { width: M._pce_mac_video_width(), height: M._pce_mac_video_height() } : { width: 0, height: 0 },
+        backend: renderer ? renderer.backend : "none",
+        floppies: floppies.map(function (f, drive) {
+          if (!f) return null;
+          return { name: f.name, size: f.bytes.length, modified: isModified(drive) };
+        }),
+      };
+    }
+
+    function emitState() { emit({ type: "state", state: snapshotState() }); }
+
+    // ---- renderer ----
+
+    async function createRenderer() {
+      if (renderer) renderer.dispose();
+      renderer = null;
+      if (!canvas) return;
+      try {
+        await root.PCE_MACGlRenderer.loadShaderSources();
+        renderer = root.PCE_MACGlRenderer.create({ canvas: canvas, crtEnabled: crtEnabled });
+      } catch (err) {
+        emit({ type: "log", text: "WebGL2 renderer unavailable, using Canvas 2D: " + err.message });
+        renderer = root.PCE_MACSoftwareRenderer.create({ canvas: canvas });
+      }
+    }
+
+    function paint() {
+      if (!M || !renderer) return;
+      const w = M._pce_mac_video_width();
+      const h = M._pce_mac_video_height();
+      if (!w || !h) return;
+      const p = M._pce_mac_video_buf();
+      renderer.paint(M.HEAPU8.subarray(p, p + w * h * 3), w, h);
+    }
+
+    let lastPaintAt = 0;
+
+    // Draws the last frame if it is new. Painting is decoupled from emulation: at
+    // maximum speed it is throttled, because a CRT-filtered frame costs far more
+    // than emulating it (especially with software WebGL).
+    function drawIfNew() {
+      const frame = M._pce_mac_frame_count();
+      if (frame === lastDrawnFrame) return;
+      const now = performance.now();
+      if (turbo && now - lastPaintAt < TURBO_PAINT_INTERVAL_MS) return;
+      lastPaintAt = now;
+      lastDrawnFrame = frame;
+      paint();
+    }
+
+    // ---- floppies ----
+
+    function coreFlush(drive) {
+      let r = M._pce_mac_disk_flush(drive), stepped = false;
+      // The IWM is writing to this drive: let the Mac finish the sector first.
+      for (let i = 0; r === 2 && i < 200; i++) { M._pce_mac_step_cycles(8000); stepped = true; r = M._pce_mac_disk_flush(drive); }
+      if (stepped) M._pce_mac_audio_clear();
+      return r;
+    }
+
+    // Saves the Mac's changes to a floppy into floppies[drive].bytes.
+    function pullFloppy(drive) {
+      const f = floppies[drive];
+      if (!M || !f) return;
+      if (coreFlush(drive) !== 0) return;
+      try { f.bytes = new Uint8Array(M.FS.readFile(f.file)); } catch (e) { /* keep the old bytes */ }
+    }
+
+    // Puts floppies[drive] into the core's drive. 0 = done; see pce_mac_disk_insert.
+    function mountIntoCore(drive) {
+      const f = floppies[drive];
+      if (!M || !f) return 1;
+      f.file = floppyFileName(drive, f.name);
+      M.FS.writeFile(f.file, f.bytes);
+      return withStr(M, f.file, function (p) { return M._pce_mac_disk_insert(drive, p); });
+    }
+
+    // The Mac ejects floppies by itself (Finder "Eject", the end of a program's work).
+    // The page follows: it keeps the floppy's last bytes, takes it out of the core and
+    // tells the main thread ("floppyEjected").
+    function followMacEjects() {
+      for (let d = 0; d < 2; d++) {
+        if (!floppies[d] || M._pce_mac_disk_inserted(d)) continue;
+        const modified = isModified(d);
+        pullFloppy(d);
+        M._pce_mac_disk_eject(d);
+        const f = floppies[d];
+        floppies[d] = null;
+        emit({ type: "floppyEjected", floppy: { drive: d, name: f.name, bytes: f.bytes, modified: modified } });
+        emitState();
+      }
+    }
+
+    // ---- core lifecycle ----
+
+    function disposeCore() {
+      M = null;
+      lastDrawnFrame = -1;
+    }
+
+    async function bootCore() {
+      const token = ++bootToken;
+      for (let d = 0; d < 2; d++) pullFloppy(d);
+      disposeCore();
+      if (!rom) { emitState(); return false; }
+      const module = await root.PCE_MACCoreFactory({
+        locateFile: function (file) { return coreDir + file; },
+        print: function (t) { emit({ type: "log", text: t }); },
+        printErr: function (t) { emit({ type: "log", text: t }); },
+      });
+      if (token !== bootToken || disposed) return false;
+      if (typeof module._pce_mac_version !== "function" || module._pce_mac_version() !== CORE_API_VERSION) {
+        throw new Error("The emulator core (pce_mac_core.wasm) does not match this page: it is a different version " +
+          "(a cached or not republished file). Reload ignoring the cache (Ctrl+Shift+R) or republish build/out/.");
+      }
+      module.FS.mkdir("/mac");
+      module.FS.mkdir("/disks");
+      module.FS.writeFile("/mac/mac-plus.rom", rom);
+      module._pce_mac_set_time(-1);                       // real time
+      const rc = withStr(module, root.PCE_MACConfig.build({ romFile: "/mac/mac-plus.rom", ramKB: config.ramKB }),
+        function (p) { return module._pce_mac_init(p); });
+      if (rc !== 0) throw new Error("pce_mac_init failed: " + rc);
+      M = module;
+      keyCache = Object.create(null);
+      budgetMs = 0;
+      for (let d = 0; d < 2; d++) {
+        if (floppies[d] && mountIntoCore(d) !== 0) {
+          emit({ type: "log", text: "The floppy " + floppies[d].name + " could not be inserted" });
+          floppies[d] = null;
+        }
+      }
+      paint();
+      emitState();
+      return true;
+    }
+
+    // ---- run loop ----
+
+    function sendAudio() {
+      const n = M._pce_mac_audio_count();
+      if (n === 0) return;
+      if (audioPort && audioEnabled && !turbo && audioPort.postMessage) {
+        const out = new Int16Array(n);
+        out.set(new Int16Array(M.HEAPU8.buffer, M._pce_mac_audio_buf(), n));
+        audioPort.postMessage(out, [out.buffer]);
+      }
+      M._pce_mac_audio_clear();
+    }
+
+    function tick() {
+      timer = 0;
+      if (!running || !M) return;
+      const now = performance.now();
+      let dt = now - lastTick;
+      lastTick = now;
+      if (dt > MAX_CATCHUP_MS) dt = MAX_CATCHUP_MS;
+
+      const startClock = M._pce_mac_clock_count();
+      let framesRun = 0;
+      if (turbo) {
+        while (performance.now() - now < TURBO_WORK_MS) {
+          if (M._pce_mac_step_frame() !== 0) break;
+          framesRun++;
+        }
+      } else {
+        budgetMs += dt;
+        while (budgetMs > 0) {
+          const before = M._pce_mac_clock_count();
+          if (M._pce_mac_step_frame() !== 0) break;
+          budgetMs -= (M._pce_mac_clock_count() - before) / (MAC_CPU_CLOCK / 1000);
+          framesRun++;
+          if (performance.now() - now > MAX_WORK_MS) { budgetMs = 0; break; }
+        }
+        if (budgetMs > 2 * MAX_CATCHUP_MS) budgetMs = 0;
+      }
+
+      followMacEjects();
+      drawIfNew();
+      sendAudio();
+
+      stats.frames += framesRun;
+      stats.emulatedMs += (M._pce_mac_clock_count() - startClock) / (MAC_CPU_CLOCK / 1000);
+      const elapsed = now - stats.windowStart;
+      if (elapsed >= STATS_INTERVAL_MS) {
+        lastStats = {
+          fps: stats.frames * 1000 / elapsed,
+          speed: stats.emulatedMs / elapsed,
+          clock: M._pce_mac_clock_count(),
+        };
+        emit({ type: "stats", stats: lastStats });
+        // Tell the page about unsaved floppy changes, every tick while there are any (a write
+        // right after a save must not be missed) and when they stop.
+        const modifiedNow = floppies.map(function (f, d) { return isModified(d); }).join();
+        if (modifiedNow !== lastModified || modifiedNow.indexOf("true") >= 0) { lastModified = modifiedNow; emitState(); }
+        stats = { windowStart: now, frames: 0, emulatedMs: 0 };
+      }
+      schedule();
+    }
+
+    function schedule() {
+      if (!timer && running) timer = setTimeout(tick, 1);
+    }
+
+    function setRunning(value) {
+      const next = !!value && !!M;
+      if (next === running) return;
+      running = next;
+      if (running) {
+        lastTick = performance.now();
+        stats = { windowStart: lastTick, frames: 0, emulatedMs: 0 };
+        budgetMs = 0;
+        schedule();
+      }
+      emitState();
+    }
+
+    function keyCode(name) {
+      if (!(name in keyCache)) {
+        keyCache[name] = withStr(M, name, function (p) { return M._pce_mac_key_from_name(p); });
+      }
+      return keyCache[name];
+    }
+
+    function requireCore() {
+      if (!M) throw new Error("The machine is not ready (is a ROM loaded?)");
+      return M;
+    }
+
+    function sendKey(code, down) {
+      if (!M) return;
+      const name = root.PCE_MACKeymap.pceKeyName(code);
+      if (!name) return;
+      const k = keyCode(name);
+      if (k) M._pce_mac_key(down ? 1 : 2, k);
+    }
+
+    // ---- public API ----
+
+    const app = {
+      isReady: function () { return !!M; },
+      isRunning: function () { return running; },
+      hasRom: function () { return !!rom; },
+      getState: snapshotState,
+      getCounters: function () {
+        return {
+          ready: !!M,
+          frames: M ? M._pce_mac_frame_count() : 0,
+          clock: M ? M._pce_mac_clock_count() : 0,
+          stats: lastStats,
+          audioDropped: M ? M._pce_mac_audio_dropped() : 0,
+        };
+      },
+
+      start: function () { requireCore(); setRunning(true); return true; },
+      pause: function () { setRunning(false); return true; },
+
+      // Reset switch: CPU and devices restart, RAM is kept.
+      reset: function () {
+        const core = requireCore();
+        core._pce_mac_reset();
+        lastDrawnFrame = -1;
+        paint();
+        emitState();
+        return true;
+      },
+
+      // Power cycle: a brand-new machine (RAM cleared). Floppies stay in their drives.
+      powerCycle: async function () {
+        const wasRunning = running;
+        setRunning(false);
+        await bootCore();
+        if (wasRunning && M) setRunning(true);
+        return !!M;
+      },
+
+      // New hardware configuration ({ ramKB }); it restarts the machine.
+      configure: async function (next) {
+        config = Object.assign({}, config, next || {});
+        return app.powerCycle();
+      },
+      getConfig: function () { return Object.assign({}, config); },
+
+      // ROM image. It takes effect at the next power cycle (or immediately if
+      // there is no machine yet).
+      loadRom: async function (bytes) {
+        rom = toBytes(bytes);
+        if (!M) await app.powerCycle();
+        else emitState();
+        return !!rom;
+      },
+
+      setTurbo: function (value) { turbo = !!value; budgetMs = 0; lastPaintAt = 0; emitState(); },
+      getTurbo: function () { return turbo; },
+      setAudioEnabled: function (value) { audioEnabled = !!value; emitState(); },
+      getAudioEnabled: function () { return audioEnabled; },
+      setCrtEnabled: function (value) {
+        crtEnabled = !!value;
+        if (renderer) renderer.setCrtEnabled(crtEnabled);
+        paint();
+        emitState();
+      },
+      getCrtEnabled: function () { return crtEnabled; },
+      setRenderSize: function (w, h) {
+        if (!canvas) return;
+        canvas.width = Math.max(1, w | 0);
+        canvas.height = Math.max(1, h | 0);
+        paint();
+      },
+      setAudioPort: function (port) { audioPort = port; },
+
+      // ---- input ----
+
+      // code: KeyboardEvent.code; codes with no Mac key are ignored.
+      onKeyDown: function (code) { sendKey(code, true); },
+      onKeyUp: function (code) { sendKey(code, false); },
+      // Relative mouse motion; the Mac has one button (bit 0).
+      mouse: function (dx, dy, buttons) { if (M) M._pce_mac_mouse(dx | 0, dy | 0, (buttons | 0) & 1); },
+
+      // ---- floppy media ----
+
+      // Inserts an image into a drive (0 = internal, 1 = external). A floppy already in
+      // that drive is taken out first (with the Mac's changes). Returns { ok, rc }; rc 3
+      // means that PCE cannot use the image (see implementation/CORE_API.md).
+      mountFloppy: function (drive, bytes, name) {
+        const data = toBytes(bytes);
+        if (!data || (drive !== 0 && drive !== 1)) return { ok: false, reason: "bad-arguments" };
+        if (M && floppies[drive]) {
+          pullFloppy(drive);
+          M._pce_mac_disk_eject(drive);
+        }
+        floppies[drive] = { name: name || ("disk_" + (drive + 1) + ".image"), bytes: new Uint8Array(data), file: null };
+        const rc = M ? mountIntoCore(drive) : 0;
+        if (rc !== 0) floppies[drive] = null;
+        emitState();
+        return { ok: rc === 0, rc: rc };
+      },
+      // Takes the floppy out (also while the Mac uses it) and returns its last bytes.
+      unmountFloppy: function (drive) {
+        if (drive !== 0 && drive !== 1) return { ok: false, reason: "bad-arguments" };
+        pullFloppy(drive);
+        const bytes = floppies[drive] ? floppies[drive].bytes : null;
+        if (M && floppies[drive]) M._pce_mac_disk_eject(drive);
+        floppies[drive] = null;
+        emitState();
+        return { ok: true, bytes: bytes };
+      },
+      // Saves the Mac's changes and returns the current image (a copy), or null.
+      flushFloppy: function (drive) {
+        if (drive !== 0 && drive !== 1) return null;
+        pullFloppy(drive);
+        const f = floppies[drive];
+        emitState();
+        return f ? { name: f.name, bytes: new Uint8Array(f.bytes) } : null;
+      },
+      hasMountedFloppy: function (drive) { return !!floppies[drive]; },
+
+      // ---- debugging and automation ----
+
+      readMemory: function (addr, length) {
+        const core = requireCore();
+        const out = new Uint8Array(length | 0);
+        for (let i = 0; i < out.length; i++) out[i] = core._pce_mac_peek8((addr + i) >>> 0);
+        return out;
+      },
+      writeMemory: function (addr, bytes) {
+        const core = requireCore();
+        const data = toBytes(bytes);
+        if (!data) throw new Error("writeMemory needs a Uint8Array, an ArrayBuffer or an array of bytes");
+        for (let i = 0; i < data.length; i++) core._pce_mac_poke8((addr + i) >>> 0, data[i]);
+        return data.length;
+      },
+      getRegisters: function () {
+        const core = requireCore();
+        const names = ["pc", "sr", "sp", "usp"];
+        for (let i = 0; i < 8; i++) names.push("d" + i, "a" + i);
+        const out = {};
+        names.forEach(function (n) { out[n] = withStr(core, n, function (p) { return core._pce_mac_reg(p); }); });
+        return out;
+      },
+      // Advances n frames while paused (deterministic stepping for automation).
+      stepFrames: function (n) {
+        const core = requireCore();
+        if (running) throw new Error("Pause the machine before stepping frames");
+        for (let i = 0; i < (n | 0); i++) {
+          if (core._pce_mac_step_frame() !== 0) return false;
+          core._pce_mac_audio_clear();
+        }
+        followMacEjects();
+        drawIfNew();
+        return true;
+      },
+      getStateHash: function () { return M ? M.UTF8ToString(M._pce_mac_state_hash()) : null; },
+      captureScreenshot: function () {
+        const core = requireCore();
+        const w = core._pce_mac_video_width();
+        const h = core._pce_mac_video_height();
+        const p = core._pce_mac_video_buf();
+        return { width: w, height: h, rgb: core.HEAPU8.slice(p, p + w * h * 3) };
+      },
+
+      dispose: function () {
+        disposed = true;
+        running = false;
+        if (timer) clearTimeout(timer);
+        disposeCore();
+        if (renderer) renderer.dispose();
+        renderer = null;
+      },
+    };
+
+    await createRenderer();
+    await bootCore();
+    return app;
+  }
+
+  root.PCE_MACApp = { create: create, floppyFileName: floppyFileName };
+})(typeof self !== "undefined" ? self : globalThis);

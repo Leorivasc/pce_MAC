@@ -44,7 +44,7 @@ function peak(samples) {
 
 test("the core reports its interface version", async function () {
   const core = await H.createCore();
-  assert.equal(core.version(), 1);
+  assert.equal(core.version(), 2);
 });
 
 test("the machine is created, and a second init on the same instance is refused", async function () {
@@ -124,6 +124,13 @@ test("key names are resolved (Command is AltLeft), an unknown name gives 0", asy
   assert.equal(core.keyCode("NoSuchKey"), 0);
 });
 
+test("every key name of the page's keymap (web/js/core/keymap.js) is a key the core knows", async function () {
+  const Keymap = require("../../web/js/core/keymap.js");
+  const core = await H.createCore();
+  const unknown = Object.keys(Keymap.MAP).filter(function (code) { return core.keyCode(Keymap.MAP[code]) === 0; });
+  assert.deepEqual(unknown, []);
+});
+
 test("two machines with the same input end in the same state (blank ROM)", async function () {
   const a = await H.createCore();
   const b = await H.createCore();
@@ -132,6 +139,82 @@ test("two machines with the same input end in the same state (blank ROM)", async
   assert.equal(a.hash(), b.hash());
   b.poke8(0x610000, 1);
   assert.notEqual(a.hash(), b.hash(), "the hash sees a change in RAM");
+});
+
+// ---- floppies at run time, with a blank ROM ----
+
+// An 800K DiskCopy 4.2 floppy (84-byte header, 1600 blocks of 512 bytes, no tags).
+function blankFloppy(fill) {
+  const data = Buffer.alloc(819200, fill || 0);
+  const header = Buffer.alloc(84);
+  header[0] = 5; header.write("Blank", 1, "latin1");
+  header.writeUInt32BE(data.length, 64);
+  let sum = 0;
+  for (let i = 0; i < data.length; i += 2) {
+    sum = (sum + data.readUInt16BE(i)) >>> 0;
+    sum = ((sum >>> 1) | (sum << 31)) >>> 0;
+  }
+  header.writeUInt32BE(sum, 72);
+  header[80] = 2; header[81] = 0x22; header.writeUInt16BE(0x0100, 82);
+  return Buffer.concat([header, data]);
+}
+
+test("disk: a floppy named in the configuration is in its drive, the other drive is empty", async function () {
+  const core = await H.createCore({ floppies: [blankFloppy()] });
+  assert.deepEqual([core.diskInserted(0), core.diskInserted(1), core.diskInserted(2)], [1, 0, 0]);
+});
+
+test("disk: a floppy inserted at run time goes into the empty drive", async function () {
+  const core = await H.createCore();
+  core.writeFile("/disks/fd2.image", blankFloppy());
+  assert.equal(core.diskInsert(1, "/disks/fd2.image"), 0);
+  assert.deepEqual([core.diskInserted(0), core.diskInserted(1)], [0, 1]);
+});
+
+test("disk: insert is refused for an unknown drive (1), a full drive (2) and a file that is not a floppy (3)", async function () {
+  const core = await H.createCore({ floppies: [blankFloppy()] });
+  core.writeFile("/disks/fd2.image", blankFloppy());
+  core.writeFile("/disks/small.img", Buffer.alloc(1000));
+  assert.equal(core.diskInsert(2, "/disks/fd2.image"), 1);
+  assert.equal(core.diskInsert(0, "/disks/fd2.image"), 2);
+  assert.equal(core.diskInsert(1, "/disks/no-such-file.image"), 3);
+  assert.equal(core.diskInsert(1, "/disks/small.img"), 3);
+  assert.deepEqual([core.diskInserted(0), core.diskInserted(1)], [1, 0]);
+});
+
+test("disk: a raw 800K image without an HFS or MFS volume is refused (PCE's block path cannot load it)", async function () {
+  // Raw images with a volume signature at offset 1024 use PCE's Mac reader and load.
+  // Without one PCE opens them as plain block devices, and the IWM cannot load those.
+  // The page must give such images (for example a blank floppy) a DiskCopy header.
+  const core = await H.createCore();
+  const raw = Buffer.alloc(819200);
+  core.writeFile("/disks/blank.img", raw);
+  assert.equal(core.diskInsert(0, "/disks/blank.img"), 3);
+  raw.write("BD", 1024, "latin1");
+  core.writeFile("/disks/hfs.img", raw);
+  assert.equal(core.diskInsert(0, "/disks/hfs.img"), 0);
+});
+
+test("disk: eject from the host empties the drive, and a new floppy can go in", async function () {
+  const core = await H.createCore({ floppies: [blankFloppy()] });
+  core.writeFile("/disks/other.image", blankFloppy(0x55));
+  assert.equal(core.diskEject(0), 0);
+  assert.equal(core.diskInserted(0), 0);
+  assert.equal(core.diskEject(0), 1, "the drive is empty now");
+  assert.equal(core.diskEject(5), 1, "unknown drive");
+  assert.equal(core.diskInsert(0, "/disks/other.image"), 0);
+  assert.equal(core.diskInserted(0), 1);
+});
+
+test("disk: flush of an unchanged floppy keeps its file; flush of an empty or unknown drive is refused", async function () {
+  const core = await H.createCore({ floppies: [blankFloppy(0xa5)] });
+  core.stepFrames(60);
+  assert.equal(core.diskModified(0), 0);
+  assert.equal(core.diskFlush(0), 0);
+  assert.ok(core.readFile(core.floppyFiles[0]).equals(blankFloppy(0xa5)), "the file is the same");
+  assert.equal(core.diskFlush(1), 1);
+  assert.equal(core.diskFlush(2), 1);
+  assert.equal(core.diskModified(1), 0);
 });
 
 // ---- the real Mac Plus ROM ----
@@ -219,6 +302,82 @@ test("the mouse opens a menu while its button is held, and the menu closes on re
   const closed = area();
   assert.ok(open < 0.25, "a white menu below the menu bar: " + open);
   assert.ok(closed > 0.45, "the gray desktop again: " + closed);
+}, "disk");
+
+// ---- floppies at run time, with the real ROM and the System disk ----
+
+function countText(bytes, text) {
+  let n = 0;
+  for (let i = bytes.indexOf(text); i >= 0; i = bytes.indexOf(text, i + 1)) n++;
+  return n;
+}
+
+test("disk: the System floppy inserted at the question mark boots to the Finder", async function () {
+  const core = await H.createCore({ rom: romBytes() });
+  core.stepFrames(QUESTION_MARK_FRAME);
+  core.writeFile("/disks/fd1.image", systemDisk());
+  assert.equal(core.diskInsert(0, "/disks/fd1.image"), 0);
+  core.stepFrames(FINDER_FRAME);
+  const screen = core.screen();
+  H.savePng(path.join(H.OUT, "insert_boot.png"), screen);
+  assert.ok(H.darkRatio(screen, 0, 1, 512, 19) < 0.2, "menu bar");
+  assert.ok(Math.abs(H.darkRatio(screen, 0, 40, 400, 300) - 0.5) < 0.02, "gray desktop");
+}, "disk");
+
+// The Finder names a new folder "Empty Folder"; the name is also in the Finder's own
+// resources, so the test counts the copies of the name in the image. How many copies the
+// catalog gets depends on the user's disk (with "Plus System Tools v1.1": two, in two
+// catalog nodes), so the tests check that there are more than before.
+// "New Folder" needs an open window: Command-A and Command-O open the disk's window first.
+async function bootAndMakeFolder() {
+  const core = await bootToFinder();
+  const command = core.keyCode("AltLeft");
+  for (const key of ["a", "o", "n"]) {
+    core.key(1, command); core.stepFrames(3); core.tap(key); core.key(2, command);
+    core.stepFrames(300);
+  }
+  return core;
+}
+
+test("disk: a folder made in the Finder reaches the floppy's file after a flush", async function () {
+  const before = countText(systemDisk(), "Empty Folder");
+  const core = await bootAndMakeFolder();
+  assert.equal(core.diskModified(0), 1, "the Mac wrote to the floppy");
+  let rc = core.diskFlush(0);
+  for (let i = 0; rc === 2 && i < 100; i++) { core.stepFrames(1); rc = core.diskFlush(0); }
+  assert.equal(rc, 0);
+  assert.equal(core.diskModified(0), 0);
+  const after = countText(core.readFile(core.floppyFiles[0]), "Empty Folder");
+  assert.ok(after > before, "copies of the name: " + before + " before, " + after + " after");
+  assert.equal(core.diskInserted(0), 1, "a flush does not eject");
+}, "disk");
+
+test("disk: an eject from the host writes the Mac's changes to the floppy's file", async function () {
+  const before = countText(systemDisk(), "Empty Folder");
+  const core = await bootAndMakeFolder();
+  assert.equal(core.diskModified(0), 1);
+  assert.equal(core.diskEject(0), 0);
+  assert.deepEqual([core.diskInserted(0), core.diskModified(0)], [0, 0]);
+  const after = countText(core.readFile(core.floppyFiles[0]), "Empty Folder");
+  assert.ok(after > before, "copies of the name: " + before + " before, " + after + " after");
+}, "disk");
+
+test("disk: the Mac's own eject (Finder, Command-E) empties the drive and saves the floppy", async function () {
+  const before = countText(systemDisk(), "Empty Folder");
+  const core = await bootAndMakeFolder();
+  const command = core.keyCode("AltLeft");
+  core.key(1, command); core.stepFrames(3); core.tap("e"); core.key(2, command);
+  core.stepFrames(300);
+  H.savePng(path.join(H.OUT, "eject.png"), core.screen());
+  assert.equal(core.diskInserted(0), 0, "the Mac ejected the floppy");
+  assert.equal(countText(core.readFile(core.floppyFiles[0]), "Empty Folder"), before, "not in the file before the flush");
+  assert.equal(core.diskModified(0), 1, "the changes wait for a flush");
+  assert.equal(core.diskFlush(0), 0, "the ejected floppy can still be saved to its file");
+  assert.equal(core.diskModified(0), 0);
+  const after = countText(core.readFile(core.floppyFiles[0]), "Empty Folder");
+  assert.ok(after > before, "copies of the name: " + before + " before, " + after + " after");
+  assert.equal(core.diskEject(0), 0, "the host takes the ejected floppy away");
+  assert.equal(core.diskFlush(0), 1);
 }, "disk");
 
 (async function main() {

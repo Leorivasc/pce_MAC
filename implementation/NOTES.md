@@ -14,7 +14,13 @@ names are all in English. Conversations about the project may be in any language
   then deleted; its results are here.
 - **Phase 1 (core as a library, tested in Node):** **done** (2026-12-05). `core/mac_glue.c`,
   `core/mac_config.js`, `scripts/build-core.sh`; 19 core tests and 2 library test files.
-- **Phase 2 (the web shell, ported from pce_ST):** **next**. Plan and order in `PORTING.md`.
+- **Phase 2 (the web shell, ported from pce_ST):** **in progress**. Plan and order in
+  `PORTING.md`. Done: run-time floppies in the core (`pce_mac_disk_*`, interface version 2,
+  findings 7-8); **step 1, the page runs the Mac** (2026-12-05): server, `PCE_MACApp`, proxy,
+  worker, keymap, renderer with the monochrome CRT filter, audio at 22 255 Hz, keyboard,
+  Pointer Lock mouse, touch, the ROM library and its first-visit notice, the RAM list, one
+  floppy from a file picker, the Mac's own ejects (findings 9-11). Architecture:
+  `WEB.md`. Next: step 2 (the library).
 
 ## How the project started (2026-12-05)
 
@@ -45,8 +51,10 @@ WSL (see `README.md`).
 
 ```bash
 scripts/build-core.sh                         # ~25 s under WSL -> build/out/
-node tests/core/core.test.js                  # 19 tests, ~6 s (7 need roms/user/)
-for t in mac_config build_script; do node tests/library/$t.test.js || break; done
+node tests/core/core.test.js                  # 30 tests, ~15 s (11 need roms/user/)
+node tests/core/mac_app.test.js               # 12 tests, ~3 s (2 need roms/user/)
+for t in mac_config build_script serve keymap rom_library; do node tests/library/$t.test.js || break; done
+node tests/browser/browser.test.js            # 17 tests, ~1 min, Chrome (6 need roms/user/)
 node tests/core/core.test.js --only=Finder    # one test
 ```
 
@@ -136,6 +144,66 @@ and without it, so it is not built, copied or configured.
 
 The tests use frame 600 for the "?" and frame 1200 for the Finder, with margin.
 
+### 7. Run-time floppies (2026-12-05)
+
+- PCE's IWM keeps a GCR copy of the floppy. It writes it back to PCE's disk only on an
+  eject (`iwm_drv_set_eject`), and PCE's disk writes its file on "commit" (or when it is
+  deleted). The glue adds `pce_mac_disk_flush`, which writes back without an eject.
+- PCE's "commit" of a DiskCopy image **rewrites the file even when nothing changed**, and
+  the bytes are not the same as the original (a flush of an untouched blank image changed
+  the file). The glue wraps `iwm_drv_save` (`--wrap`) to know when there is something to
+  save, and commits only then.
+- When the Mac ejects a floppy (Finder, Command-E), the drive becomes empty but the disk
+  stays in PCE's list, with the changes not yet in the file. `pce_mac_disk_modified`
+  stays 1 until a flush. Test: the folder made in the Finder is in the file only after
+  the flush.
+- **Raw images:** PCE reads a raw 400K/800K image with its Mac reader (sectors in the
+  Mac's order) only if there is an HFS (`BD`) or MFS (`0xD2D7`) signature at offset 1024.
+  Without one (a blank raw image) it opens a plain block device, and the IWM cannot load
+  that (`iwm_drv_load` fails; not studied further). A DiskCopy 4.2 image of zeros loads,
+  and the Mac sees an unreadable disk. The page must give a DiskCopy header to raw images
+  without a volume, and make blank floppies as DiskCopy 4.2.
+- Finder tests: "New Folder" (Command-N) needs an open window (Command-A, Command-O
+  first). With "Plus System Tools v1.1" the catalog gets two copies of the name "Empty
+  Folder" (blocks 17 and 22), and the Finder's own resources already had two.
+
+### 8. Changing the version of the interface
+
+`pce_mac_version` is 2. The page and automation must check it when the module loads, as
+pce_ST does (a cached old `.wasm` next to new JS fails in confusing ways).
+
+### 9. PCE checks the DiskCopy checksum (2026-12-05)
+
+A DiskCopy 4.2 image whose data checksum (header offset 72) does not match its data is
+refused by PCE (insert returns 3). Images made by tests (and later by the page, for blank
+floppies) must carry the right checksum: for each big-endian 16-bit word,
+`sum = ror32(sum + word, 1)`. A blank image of zeros has checksum 0, which hid this at
+first.
+
+### 10. The page: audio, ROM and tests (2026-12-05)
+
+- **Audio:** the `AudioContext` is created at 22 255 Hz (Chrome accepts 3 000-768 000 Hz)
+  and the browser converts it for the device; the worklet needs no resampling. The test
+  checks `sampleRate === 22255` and the context running.
+- **ROM:** the page never brings a ROM. A loaded file must be 128 KB; the first 4 bytes
+  (the checksum) name it: `4D1EEEE1`, `4D1EEAE1`, `4D1F8172` are the Mac Plus/512Ke
+  revisions 1-3; another 128 KB ROM is accepted as "Unknown". No test uses Apple's ROM
+  unless the user's file is in `roms/user/`.
+- **A fake ROM for tests:** a ROM of `0xFF` bytes stops the CPU at once in the page (the
+  68000 takes its first stack pointer from the first 4 bytes: odd, so an address error,
+  then a double exception), and the clock stops. The browser tests use a ROM whose first
+  stack pointer is even, whose first PC (bytes 4-7) is `0x400008`, and `BRA.S *` (`60 FE`)
+  there: the CPU loops and the clock advances.
+
+### 11. Browser tests: the Finder is not ready when it is drawn (2026-12-05)
+
+Two keyboard tests passed alone and failed in the full suite: the test typed as soon as
+the Finder's desktop was on screen. The Finder empties the event queue when it starts, a
+moment after it draws the desktop; the keys typed before were lost (more often on a loaded
+machine). The tests now wait for the picture and for frame 1300 (the core tests used frame
+1200 already). Also: a test that fails leaves its page open, with its ROM and preferences,
+and the next test failed because of it; the runner now closes those pages.
+
 ### Building on a Windows drive
 
 Inherited from pce_ST (its finding 38). On one development machine (Windows 11, WSL 2, the
@@ -163,9 +231,30 @@ Verified in Node (19 core tests, 2 library files):
   purpose, the three matching tests failed; without the ROM, the 7 tests that need it print
   `NOT RUN`.
 
-**Not verified:** writing to a floppy (and saving it), run-time floppy insert/eject, SCSI
-hard disks, 400K (MFS) floppies, raw `.img`/`.dsk` images, the Mac SE/Classic models,
-RAM sizes other than 4 MB, snapshots, anything in a browser.
+Phase 2, run-time floppies (10 core tests, 29 in all): insert into an empty drive and
+its errors; host eject (with and without changes); flush (unchanged file stays the same;
+the Finder's new folder reaches the file); the Mac's own eject; boot from a floppy inserted
+at the "?"; raw images with and without a volume signature. Checked that the tests can
+fail: with the flush's write-back removed and `disk_inserted` always 1, 7 of them failed.
+
+Phase 2, step 1 (the page), in Node: `PCE_MACApp` with the real core (12 tests: creation
+without and with a ROM, the version check, stepping, floppies in and out, refused images,
+power cycle and RAM change, the RAM the Mac finds, the Mac's own eject); the server, the
+keymap and the ROM library (library tests). In headless Chrome (17 tests): the ROM notice,
+English text, the layout, a wrong ROM refused, a ROM kept and used after a reload and
+removed, pause, turbo, the CRT filter and its preference, the RAM list (restart, remembered,
+the Mac finds it), a refused floppy, real time at ~60 fps with audio at 22 255 Hz to the
+"?", a floppy from the picker to the Finder, real keyboard events, Pointer Lock moving the
+Mac's cursor, the Mac's own eject. Checked that the tests can fail: with the eject
+following and the RAM change removed, 3 browser tests failed; with the `html` height rule
+removed, the layout test failed.
+
+**Not verified:** two floppies at once (external drive with the Mac using it), 400K (MFS)
+floppies, raw images with a volume (only a synthetic one with `BD`), SCSI hard disks, the
+Mac SE/Classic models, RAM sizes 2 MB and 2.5 MB booted to the Finder, snapshots. In the
+browser: Firefox and Safari (the 22 255 Hz `AudioContext` in particular), a real GPU for
+the CRT filter (headless Chrome renders WebGL in software), real touch devices (the touch
+code is ported but has no test yet), fullscreen, audio heard on a real device.
 
 ## PCE inside the repository
 
@@ -192,11 +281,13 @@ test), comes with a test, and is listed here. Prefer the glue when a change can 
 
 ## Next step
 
-Phase 2, step 1 of `PORTING.md`: the page runs the Mac (worker, `PCE_MACApp`, renderer,
-audio at 22 255 Hz, keyboard and mouse, the ROM library with a first-visit flow, one
-floppy from a file picker), with browser tests ported from `reference/pce_ST/tests/browser/`.
-Before it, add to the core what the page needs: run-time floppy insert/eject and reading a
-floppy back after the Mac wrote to it (with tests).
+Phase 2, step 2 of `PORTING.md`: the library. Disk library with DiskCopy 4.2 and raw
+images (and a DiskCopy header for raw images without a volume, finding 7), revisions from
+the Mac's writes and from its ejects, snapshots (test the heap dump on the Mac), and the
+file view (`mac_image.js`: MFS and HFS, read only). Read pce_ST's findings for the library
+first (`reference/pce_ST/implementation/NOTES.md`, `LIBRARY.md`). Also open: PRAM is lost
+at every power cycle (it lives in the module's file system); a real Mac keeps it with a
+battery.
 
 ## License
 

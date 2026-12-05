@@ -45,10 +45,10 @@ Action: **Copy** (rename only), **Adapt** (keep the structure, change for the Ma
 
 | File | Action | Notes | Done |
 |---|---|---|---|
-| `core/st_glue.c` | Replace | `core/mac_glue.c` (phase 1). Media functions (insert, eject, flush, hard disks, activity LEDs) are still to add. | Partly |
+| `core/st_glue.c` | Replace | `core/mac_glue.c` (phase 1). Floppy insert, eject, flush, modified, inserted: done (interface version 2). Hard disks and activity LEDs are still to add. | Partly |
 | `core/st_config.js` | Replace | `core/mac_config.js` (phase 1). | Yes |
 | `scripts/build-core.sh`, `build_dirs.sh` | Adapt | Done in phase 1. | Yes |
-| `scripts/serve.js` | Copy | Static server, no dependencies. With the first page. | |
+| `scripts/serve.js` | Copy | Static server, no dependencies. With the first page. | Yes (never serves `roms/`; `tests/library/serve.test.js`) |
 | `scripts/make-dist.sh`, `dist.htaccess` | Adapt | With deployment. | |
 | `.github/workflows/publish-web.yml` | Adapt | The workflow cannot run tests that need the ROM; they will print `NOT RUN`. | |
 
@@ -56,22 +56,22 @@ Action: **Copy** (rename only), **Adapt** (keep the structure, change for the Ma
 
 | File | Action | Notes | Done |
 |---|---|---|---|
-| `web/js/core/st_app.js` | Adapt | -> `mac_app.js` (`PCE_MACApp`): create, run loop, frame pacing (60.15 Hz), audio queue, input, snapshots. Remove ST media rules (finding 27 gap, STX, ACSI, keypad joystick). | |
-| `web/js/core/app_proxy.js` | Adapt | Same message shape. | |
-| `web/emulator_worker.js` | Adapt | Loads `pce_mac_core.js` and `mac_config.js`. | |
-| `web/js/core/keymap.js` | Replace | Browser `KeyboardEvent.code` -> PCE key names for the Mac (Meta/Alt -> Command, Option). | |
-| `web/js/render/gl.js`, `software.js`, `shaders/*` | Adapt | Variable size already; 512x342. The CRT shader becomes a monochrome CRT look: scan lines and glow, no color bleeding (decision). | |
-| `web/js/audio/worklet.js` | Adapt | 22 255 Hz source. | |
-| `web/index.html`, `web/style.css`, `web/js/app/ui.js`, `web/js/app/pce_st.js`, `web/assets/leds.png` | Adapt | Remove ST controls (monitor selector, joystick, keyboard joystick, hard-disk ACSI panel for now). Add the ROM request flow and the RAM drop-down list in the top bar. The page does not say where to get Apple's system software. | |
-| `web/vendor/*` | Copy | Font Awesome and fonts; add their notices to `NOTICE.md`. | |
-| `tests/browser/cdp.js` | Copy | DevTools client. | |
-| `tests/browser/browser.test.js` | Adapt | Port the tests of each piece with it. Tests that boot the Mac need the ROM: give the test page the user's ROM from `roms/user/` and report `NOT RUN` without it. | |
+| `web/js/core/st_app.js` | Adapt | -> `mac_app.js` (`PCE_MACApp`): create, run loop, frame pacing (60.15 Hz), audio queue, input, snapshots. Remove ST media rules (finding 27 gap, STX, ACSI, keypad joystick). | Yes (snapshots: step 2; follows the Mac's ejects; also runs in Node, `tests/core/mac_app.test.js`) |
+| `web/js/core/app_proxy.js` | Adapt | Same message shape. | Yes (`onFloppyEjected`) |
+| `web/emulator_worker.js` | Adapt | Loads `pce_mac_core.js` and `mac_config.js`. | Yes |
+| `web/js/core/keymap.js` | Replace | Browser `KeyboardEvent.code` -> PCE key names for the Mac (Meta/Alt -> Command, Option). | Yes (Alt/Meta = Command, Ctrl/AltGr = Option; `tests/library/keymap.test.js`) |
+| `web/js/render/gl.js`, `software.js`, `shaders/*` | Adapt | Variable size already; 512x342. The CRT shader becomes a monochrome CRT look: scan lines and glow, no color bleeding (decision). | Yes |
+| `web/js/audio/worklet.js` | Adapt | 22 255 Hz source. | Yes (the AudioContext runs at 22 255 Hz) |
+| `web/index.html`, `web/style.css`, `web/js/app/ui.js`, `web/js/app/pce_st.js`, `web/assets/leds.png` | Adapt | Remove ST controls (monitor selector, joystick, keyboard joystick, hard-disk ACSI panel for now). Add the ROM request flow and the RAM drop-down list in the top bar. The page does not say where to get Apple's system software. | Yes, reduced: one theme, no phone layout yet, no panels (`WEB.md`) |
+| `web/vendor/*` | Copy | Font Awesome and fonts; add their notices to `NOTICE.md`. | Yes |
+| `tests/browser/cdp.js` | Copy | DevTools client. | Yes |
+| `tests/browser/browser.test.js` | Adapt | Port the tests of each piece with it. Tests that boot the Mac need the ROM: give the test page the user's ROM from `roms/user/` and report `NOT RUN` without it. | Yes for step 1 (17 tests) |
 
 ### Library (phase 2, step 2)
 
 | File | Action | Notes | Done |
 |---|---|---|---|
-| `web/js/core/rom_library.js` | Adapt | **First**: the page cannot start without it. Accept the 128 KB ROMs of the Mac Plus and the Mac 512Ke (decision); refuse other sizes with a clear message. Check the checksum (first 4 bytes) to name the ROM. | |
+| `web/js/core/rom_library.js` | Adapt | **First**: the page cannot start without it. Accept the 128 KB ROMs of the Mac Plus and the Mac 512Ke (decision); refuse other sizes with a clear message. Check the checksum (first 4 bytes) to name the ROM. | Yes (in step 1; `describe` names the ROM by its checksum; `tests/library/rom_library.test.js`) |
 | `web/js/core/disk_library.js`, `web/js/app/disk_library_ui.js` | Adapt | Formats: DiskCopy 4.2 and raw. Revisions from guest writes. Remove STX and FAT12-specific code. | |
 | `web/js/core/library_archive.js`, `library_package.js`, `snapshot_codec.js` | Copy | Generic (packages, ZIP-like archive, snapshot compression). Keep the archive contract fixture test. | |
 | `web/js/core/st_image.js` | Replace | `mac_image.js`: DiskCopy 4.2 header and checksums; MFS and HFS directory reader (list and read files). Writing files: later, own step. | |

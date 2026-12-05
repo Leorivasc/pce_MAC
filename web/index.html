@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>pce_MAC</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="vendor/fontawesome/css/all.min.css" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <div class="titleRow">
+          <span class="title">pce_MAC</span>
+          <span class="brandHelp" tabindex="0" role="button" aria-label="Show emulator help and credits">
+            <i class="fa-regular fa-circle-question" aria-hidden="true"></i>
+            <span class="brandTooltip" role="tooltip">
+              <strong>pce_MAC - Macintosh Plus Emulator</strong><br />
+              Emulation core: PCE by Hampa Hug, browser port PCE.js by James Friend.<br />
+              System ROM: your own Mac Plus or Mac 512Ke ROM (Apple's copyright; not included).<br />
+              <em>CRT Shader by Timothy Lottes</em><br />
+              <em>Icons by Font Awesome Free</em><br />
+
+              <div class="tt-section">
+                <span class="tt-heading">Keyboard</span>
+                Type normally on your keyboard while the screen has focus.
+                <div class="tt-row"><span class="tt-key">Alt</span> Command</div>
+                <div class="tt-row"><span class="tt-key">Ctrl</span> Option</div>
+              </div>
+
+              <div class="tt-section">
+                <span class="tt-heading">Mouse</span>
+                <div class="tt-row"><span class="tt-key">Click screen</span> Capture the mouse</div>
+                <div class="tt-row"><span class="tt-key">Esc</span> Release the mouse</div>
+                <div class="tt-row"><span class="tt-key">Touch</span> Drag to move, tap to click</div>
+              </div>
+
+              <div class="tt-section">
+                <span class="tt-heading">Menu Icons</span>
+                <div class="tt-icons">
+                  <span class="tt-icon"><i class="fa-solid fa-floppy-disk"></i> insert a floppy</span>
+                  <span class="tt-icon"><i class="fa-solid fa-download"></i> save the floppy</span>
+                  <span class="tt-icon"><i class="fa-solid fa-play"></i>/<i class="fa-solid fa-pause"></i> run/pause</span>
+                  <span class="tt-icon"><i class="fa-solid fa-rotate-right"></i> restart</span>
+                  <span class="tt-icon"><i class="fa-solid fa-volume-high"></i>/<i class="fa-solid fa-volume-xmark"></i> audio</span>
+                  <span class="tt-icon"><i class="fa-solid fa-expand"></i>/<i class="fa-solid fa-compress"></i> display fullscreen</span>
+                  <span class="tt-icon"><i class="fa-solid fa-window-maximize"></i>/<i class="fa-solid fa-compress"></i> workspace fullscreen</span>
+                  <span class="tt-icon"><span class="fa-layers fa-fw turbo-stack"><i class="fa-solid fa-microchip"></i><i class="fa-solid fa-forward-fast turbo-badge"></i></span> turbo</span>
+                  <span class="tt-icon"><i class="fa-solid fa-computer-mouse"></i> capture the mouse</span>
+                </div>
+              </div>
+            </span>
+          </span>
+        </div>
+      </div>
+      <div class="controls">
+        <div class="controlsPrimary">
+          <div class="primaryControls">
+            <div class="iconControls iconControlsPrimary">
+              <button id="btnStart" class="primaryIconBtn" title="Start emulation." aria-label="Start emulation." disabled>
+                <i class="fa-solid fa-play"></i>
+              </button>
+              <button id="btnReset" class="primaryIconBtn" disabled title="Restart the machine (power cycle). The floppies stay in their drives." aria-label="Restart the machine (power cycle).">
+                <i class="fa-solid fa-rotate-right"></i>
+              </button>
+              <button id="btnAudio" class="toggle-btn active primaryIconBtn" title="Toggle emulator audio output on or off." aria-label="Toggle emulator audio output on or off." aria-pressed="true">
+                <i class="fa-solid fa-volume-high audio-on"></i>
+                <i class="fa-solid fa-volume-xmark audio-off"></i>
+              </button>
+            </div>
+            <label id="toolbarRom" class="fileBtn fileBtnPrimary" title="System ROM. Click to load a Mac Plus or Mac 512Ke ROM image (128 KB).">
+              <input type="file" id="romInput" accept=".rom,.bin,application/octet-stream" />
+              <span><b id="romName" class="romName">No ROM</b> <i id="romStatus" class="rom-status-led" aria-hidden="true"></i></span>
+            </label>
+            <label id="toolbarDiskOpen" class="fileBtn diskOpenBtn" title="Insert a floppy disk image (DiskCopy 4.2 .image, or raw .img/.dsk) in the internal drive.">
+              <input type="file" id="disk1" aria-label="Insert a floppy disk image" accept=".image,.dc42,.img,.dsk,.raw,application/octet-stream" />
+              <span><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i></span>
+            </label>
+            <button id="btnSaveFloppy" class="primaryIconBtn" disabled title="Save the floppy with the changes the Mac made." aria-label="Save the floppy.">
+              <i class="fa-solid fa-download"></i>
+            </button>
+            <label class="toolbarSelectWrap" title="Select the amount of RAM. The machine restarts.">
+              <span>Memory</span>
+              <select id="ramSelect" class="toolbarSelect" aria-label="Memory">
+                <option value="1024">1 MB</option>
+                <option value="2048">2 MB</option>
+                <option value="2560">2.5 MB</option>
+                <option value="4096" selected>4 MB</option>
+              </select>
+            </label>
+            <div class="iconControls iconControlsPrimary">
+              <button id="btnCrt" class="toggle-btn active" title="CRT on: click for a clean image." aria-label="CRT filter" aria-pressed="true">
+                <span class="fa-layers fa-fw crt-stack" aria-hidden="true">
+                  <i class="fa-solid fa-tv"></i>
+                  <i class="fa-solid fa-slash crt-off-mark"></i>
+                </span>
+              </button>
+              <button id="btnFullscreen" title="Enter fullscreen mode for the emulator display area." aria-label="Enter fullscreen mode for the emulator display area."><i class="fa-solid fa-expand"></i></button>
+              <button id="btnAppFullscreen" title="Enter fullscreen mode for the complete emulator workspace." aria-label="Enter fullscreen mode for the complete emulator workspace."><i class="fa-solid fa-window-maximize"></i></button>
+              <button id="btnTurbo" class="toggle-btn" title="Toggle turbo mode to run emulation as fast as possible (audio is muted)." aria-label="Toggle turbo mode." aria-pressed="false">
+                <span class="fa-layers fa-fw turbo-stack">
+                  <i class="fa-solid fa-microchip"></i>
+                  <i class="fa-solid fa-forward-fast turbo-badge"></i>
+                </span>
+              </button>
+              <button id="btnMouse" class="toggle-btn" title="Capture the mouse for the emulated Mac (Esc releases it)." aria-label="Capture the mouse." aria-pressed="false">
+                <i class="fa-solid fa-computer-mouse"></i>
+              </button>
+            </div>
+          </div>
+          <button
+            id="btnControlsCollapse"
+            class="toolbarCollapseBtn"
+            type="button"
+            title="Expand the secondary toolbar controls."
+            aria-label="Expand the secondary toolbar controls."
+            aria-expanded="false"
+            aria-controls="secondaryControls"
+          >
+            <i class="fa-solid fa-chevron-down"></i>
+          </button>
+        </div>
+        <div id="secondaryControls" class="controlsSecondary" hidden>
+          <div class="iconControls iconControlsSecondary">
+            <label class="toolbarSelectWrap" title="Choose the system ROM. ROMs you load are kept in this browser. The machine restarts.">
+              <span>ROM</span>
+              <select id="romSelect" class="toolbarSelect toolbarSelectWide" aria-label="System ROM">
+                <option value="">(none)</option>
+              </select>
+            </label>
+            <button id="btnRemoveRom" class="toggle-btn" type="button" disabled title="Remove the selected ROM from this browser." aria-label="Remove the selected ROM from this browser.">
+              <i class="fa-solid fa-trash-can" aria-hidden="true"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="screenPanel">
+        <div class="screenViewport">
+          <canvas id="screen" width="512" height="342"></canvas>
+          <div class="screenOverlay">
+            <div id="statusLine" class="statusLine" aria-live="off"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <section id="romNotice" class="romNotice" hidden role="dialog" aria-modal="false" aria-labelledby="romNoticeTitle" aria-describedby="romNoticeMessage">
+      <div class="romNoticeCard">
+        <button id="romNoticeClose" class="romNoticeClose" type="button" aria-label="Close ROM notice" title="Close ROM notice">
+          <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+        </button>
+        <div class="romNoticeHeading">
+          <i class="fa-solid fa-microchip" aria-hidden="true"></i>
+          <h2 id="romNoticeTitle">Macintosh ROM required</h2>
+        </div>
+        <p id="romNoticeMessage"></p>
+        <p class="romNoticeHint">The Macintosh ROM is Apple's copyright, so this page cannot include one.
+          Load your own Mac Plus or Mac 512Ke ROM image (128 KB). It is kept in this browser
+          and is not sent anywhere.</p>
+        <div class="romNoticeActions">
+          <button id="romNoticeLoad" class="romNoticeAction" type="button">
+            <i class="fa-solid fa-upload" aria-hidden="true"></i>
+            <span>Load ROM</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <script src="js/core/keymap.js"></script>
+    <script src="js/core/app_proxy.js"></script>
+    <script src="js/core/rom_library.js"></script>
+    <script src="js/app/ui.js"></script>
+    <script src="js/app/pce_mac.js"></script>
+  </body>
+</html>

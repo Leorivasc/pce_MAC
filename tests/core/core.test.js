@@ -1,0 +1,249 @@
+"use strict";
+// Core tests (build/out/pce_mac_core.js) in Node.
+//
+// Usage:  node tests/core/core.test.js [--only=<part of a test name>]
+// Prerequisite: scripts/build-core.sh
+//
+// Tests marked "needs the ROM" or "needs the System disk" use files the user supplies
+// (Apple's copyright; see roms/user/README.md). Without them they are reported as
+// "not run" and do not count as passed. The other tests use a blank ROM (0xFF bytes):
+// the machine is built and clocked, but the CPU only takes exceptions.
+//
+// Each test creates its own module instance (independent memory), with the time fixed so
+// that runs are reproducible.
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const H = require("./harness.js");
+
+const QUESTION_MARK_FRAME = 600;   // the "?" floppy is on screen from about frame 420
+const FINDER_FRAME = 1200;         // the Finder is complete at about frame 750
+const MAC_EPOCH_OFFSET = 2082844800; // seconds from 1904-01-01 (Mac) to 1970-01-01 (Unix)
+
+const tests = [];
+function test(name, fn, needs) { tests.push({ name: name, fn: fn, needs: needs || null }); }
+
+function romBytes() { return fs.readFileSync(H.ROM_FILE); }
+function systemDisk() { return fs.readFileSync(H.SYSTEM_DISK); }
+
+async function bootToFinder() {
+  const core = await H.createCore({ rom: romBytes(), floppies: [systemDisk()] });
+  assert.equal(core.rc, 0);
+  assert.equal(core.stepFrames(FINDER_FRAME), 0);
+  return core;
+}
+
+function peak(samples) {
+  let p = 0;
+  for (const s of samples) if (Math.abs(s) > p) p = Math.abs(s);
+  return p;
+}
+
+// ---- the machine, with a blank ROM ----
+
+test("the core reports its interface version", async function () {
+  const core = await H.createCore();
+  assert.equal(core.version(), 1);
+});
+
+test("the machine is created, and a second init on the same instance is refused", async function () {
+  const core = await H.createCore();
+  assert.equal(core.rc, 0);
+  assert.equal(core.init(require("../../core/mac_config.js").build({ romFile: "/mac/mac-plus.rom" })), 1);
+});
+
+test("a configuration text that cannot be parsed is refused", async function () {
+  const core = await H.createCore({ configText: "ram { size = " });
+  assert.equal(core.rc, 2);
+});
+
+test("the screen is 512 x 342", async function () {
+  const core = await H.createCore();
+  const screen = core.screen();
+  assert.deepEqual([screen.width, screen.height, screen.rgb.length], [512, 342, 512 * 342 * 3]);
+});
+
+test("stepping by cycles advances at least the cycles asked, and stops within one instruction", async function () {
+  const core = await H.createCore();
+  const before = core.clock();
+  assert.equal(core.stepCycles(100000), 0);
+  const advanced = core.clock() - before;
+  assert.ok(advanced >= 100000 && advanced < 100400, "advanced " + advanced);
+});
+
+test("a video frame lasts 130 240 clock cycles (60.15 Hz)", async function () {
+  const core = await H.createCore();
+  core.stepFrames(2);
+  const c0 = core.clock();
+  const f0 = core.frame();
+  assert.equal(core.stepFrames(60), 0);
+  assert.equal(core.frame() - f0, 60);
+  const perFrame = (core.clock() - c0) / 60;
+  assert.ok(Math.abs(perFrame - H.FRAME_CYCLES) < 10, "cycles per frame " + perFrame);
+});
+
+test("audio follows emulated time exactly while the machine is silent", async function () {
+  const core = await H.createCore();
+  core.stepFrames(120);
+  assert.equal(core.audioRate(), 22255);
+  assert.equal(core.audioTotal(), Math.floor(core.clock() * 22255 / H.CLOCK));
+  const samples = core.audio();
+  assert.equal(samples.length, core.audioTotal());
+  assert.equal(peak(samples), 0);
+  assert.equal(core.audioDropped(), 0);
+});
+
+test("after a reset the ROM overlays address 0 and RAM is seen at 0x600000", async function () {
+  // The Mac Plus maps the ROM at 0 until the ROM turns the overlay off; the blank ROM never does.
+  const core = await H.createCore();
+  core.poke8(0x610000, 0x5a);
+  core.poke8(0x010000, 0x5a);
+  assert.equal(core.peek8(0x610000), 0x5a);
+  assert.equal(core.peek8(0x010000), 0xff, "a write to the overlaid ROM is lost");
+  assert.equal(core.peek8(0x400000), 0xff);
+});
+
+test("registers are read by lowercase name; the PC starts at the reset vector; unknown names give 0", async function () {
+  const core = await H.createCore({ rom: Buffer.from(H.BLANK_ROM).fill(0x12, 4, 8) });
+  assert.equal(core.reg("pc") & 0xffffff, 0x121212, "the reset vector (ROM offset 4) is 0x12121212");
+  assert.equal(core.reg("PC"), 0);
+  assert.equal(core.reg("nosuch"), 0);
+});
+
+test("an unknown PCE message is refused", async function () {
+  const core = await H.createCore();
+  assert.notEqual(core.msg("no.such.message", "1"), 0);
+});
+
+test("key names are resolved (Command is AltLeft), an unknown name gives 0", async function () {
+  const core = await H.createCore();
+  assert.notEqual(core.keyCode("a"), 0);
+  assert.notEqual(core.keyCode("AltLeft"), 0);
+  assert.notEqual(core.keyCode("a"), core.keyCode("AltLeft"));
+  assert.equal(core.keyCode("NoSuchKey"), 0);
+});
+
+test("two machines with the same input end in the same state (blank ROM)", async function () {
+  const a = await H.createCore();
+  const b = await H.createCore();
+  a.stepFrames(120);
+  b.stepFrames(120);
+  assert.equal(a.hash(), b.hash());
+  b.poke8(0x610000, 1);
+  assert.notEqual(a.hash(), b.hash(), "the hash sees a change in RAM");
+});
+
+// ---- the real Mac Plus ROM ----
+
+test("without a disk the Mac Plus shows the gray desktop and the question-mark floppy", async function () {
+  const core = await H.createCore({ rom: romBytes() });
+  assert.equal(core.stepFrames(QUESTION_MARK_FRAME), 0);
+  const screen = core.screen();
+  H.savePng(path.join(H.OUT, "question_mark.png"), screen);
+  const desktop = H.darkRatio(screen, 0, 0, 200, 342);
+  const icon = H.darkRatio(screen, 236, 150, 276, 190);
+  assert.ok(Math.abs(desktop - 0.5) < 0.02, "the desktop is a 50 % gray pattern: " + desktop);
+  assert.ok(icon < 0.45, "the floppy icon in the center is mostly white: " + icon);
+}, "rom");
+
+test("the startup beep is heard in the first second, then the machine is silent", async function () {
+  const core = await H.createCore({ rom: romBytes() });
+  core.stepFrames(60);
+  const beep = core.audio();
+  core.stepFrames(QUESTION_MARK_FRAME - 60);
+  core.audio();
+  core.stepFrames(60);
+  const later = core.audio();
+  assert.ok(peak(beep) > 1000, "beep peak " + peak(beep));
+  assert.equal(peak(later), 0);
+  assert.equal(core.audioTotal(), Math.floor(core.clock() * 22255 / H.CLOCK));
+}, "rom");
+
+test("the Mac's clock starts at the fixed time and follows emulated time", async function () {
+  const a = await H.createCore({ rom: romBytes() });
+  const b = await H.createCore({ rom: romBytes(), time: H.FIXED_TIME + 1000 });
+  a.stepFrames(900);
+  b.stepFrames(900);
+  const timeA = a.peek32(0x20c); // low-memory global "Time": seconds since 1904
+  const timeB = b.peek32(0x20c);
+  const elapsed = timeA - (H.FIXED_TIME + MAC_EPOCH_OFFSET);
+  assert.ok(elapsed >= 14 && elapsed <= 16, "seconds elapsed in the Mac: " + elapsed);
+  assert.equal(timeB - timeA, 1000);
+}, "rom");
+
+test("the same input gives the same state, stepping by frames or by cycles", async function () {
+  const a = await H.createCore({ rom: romBytes() });
+  const b = await H.createCore({ rom: romBytes() });
+  a.stepFrames(300);
+  b.stepCycles(a.clock());
+  assert.equal(b.clock(), a.clock());
+  assert.equal(b.frame(), a.frame());
+  assert.equal(b.hash(), a.hash());
+}, "rom");
+
+test("booting from the System floppy reaches the Finder (menu bar over the gray desktop)", async function () {
+  const core = await bootToFinder();
+  const screen = core.screen();
+  H.savePng(path.join(H.OUT, "finder.png"), screen);
+  const menuBar = H.darkRatio(screen, 0, 1, 512, 19);
+  const desktop = H.darkRatio(screen, 0, 40, 400, 300);
+  assert.ok(menuBar < 0.2, "the menu bar is white with black text: " + menuBar);
+  assert.ok(Math.abs(desktop - 0.5) < 0.02, "the desktop is gray: " + desktop);
+}, "disk");
+
+test("the keyboard reaches the Finder: Command-A and Command-O open the disk and Trash windows", async function () {
+  const core = await bootToFinder();
+  const before = H.darkRatio(core.screen(), 0, 20, 512, 342);
+  const command = core.keyCode("AltLeft");
+  core.key(1, command); core.stepFrames(3); core.tap("a"); core.key(2, command); core.stepFrames(30);
+  core.key(1, command); core.stepFrames(3); core.tap("o"); core.key(2, command); core.stepFrames(300);
+  const screen = core.screen();
+  H.savePng(path.join(H.OUT, "keyboard.png"), screen);
+  const after = H.darkRatio(screen, 0, 20, 512, 342);
+  assert.ok(before > 0.45, "before: gray desktop " + before);
+  assert.ok(after < 0.3, "after: two white windows cover the desktop " + after);
+}, "disk");
+
+test("the mouse opens a menu while its button is held, and the menu closes on release", async function () {
+  const core = await bootToFinder();
+  const area = function () { return H.darkRatio(core.screen(), 70, 25, 180, 150); };
+  assert.ok(area() > 0.45, "no menu at first");
+  core.moveMouse(60, 0, 0);
+  core.mouse(0, 0, 1);
+  core.stepFrames(20);
+  const open = area();
+  H.savePng(path.join(H.OUT, "mouse_menu.png"), core.screen());
+  core.mouse(0, 0, 0);
+  core.stepFrames(30);
+  const closed = area();
+  assert.ok(open < 0.25, "a white menu below the menu bar: " + open);
+  assert.ok(closed > 0.45, "the gray desktop again: " + closed);
+}, "disk");
+
+(async function main() {
+  const only = process.argv.find(function (a) { return a.indexOf("--only=") === 0; });
+  const filter = only ? only.slice(7) : null;
+  let failed = 0, passed = 0, notRun = 0;
+  for (const t of tests) {
+    if (filter && t.name.indexOf(filter) < 0) continue;
+    const missing = (t.needs === "rom" && !H.ROM_FILE) ? "the Mac Plus ROM"
+      : (t.needs === "disk" && (!H.ROM_FILE || !H.SYSTEM_DISK)) ? "the ROM and the System disk" : null;
+    if (missing) {
+      notRun++;
+      console.log("NOT RUN - " + t.name + " (needs " + missing + "; see roms/user/README.md)");
+      continue;
+    }
+    const t0 = Date.now();
+    try {
+      await t.fn();
+      passed++;
+      console.log("ok   - " + t.name + " (" + (Date.now() - t0) + " ms)");
+    } catch (err) {
+      failed++;
+      console.log("FAIL - " + t.name + "\n       " + (err && err.message ? err.message : err));
+    }
+  }
+  console.log(passed + " passed, " + failed + " failed, " + notRun + " not run");
+  process.exit(failed ? 1 : 0);
+})();

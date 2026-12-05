@@ -1,0 +1,123 @@
+# Porting the web shell from pce_ST
+
+The source is `reference/pce_ST/` (pce_ST commit `a6b7805`, read-only). pce_ST's shell
+came from jsA8E the same way: copy, rename, change for the machine, test, record. This
+file is the plan and the record. Update the "Done" column when a piece is ported.
+
+## Rules for every piece
+
+1. Copy the file into the project (same place in the tree unless said otherwise).
+2. Rename: `PCE_ST` -> `PCE_MAC`, `pce_st_` -> `pce_mac_`, `pce_st` -> `pce_mac`
+   (globals, storage keys, IndexedDB names, CSS classes, file names such as
+   `st_app.js` -> `mac_app.js`). No reference to pce_ST, jsA8E or A8E stays in code,
+   comments, UI text or paths.
+3. Remove what is only for the ST (see the tables). Do not leave dead code "for later".
+4. Port the matching tests from `reference/pce_ST/tests/` in the same change, and adapt
+   them to the Mac. A ported test must be checked to fail when the code is broken.
+5. Record it here (Done column) and in `NOTES.md` (a finding when something new is learned).
+6. Third-party files (fonts, icons, shader) get their notice in `NOTICE.md` when copied.
+
+## The Mac's particularities (what the shell must change)
+
+| Topic | Atari ST (pce_ST) | Mac Plus (PCE_MAC) |
+|---|---|---|
+| ROM | EmuTOS is free and bundled: the page starts by itself | **No free ROM.** The page must ask for the user's ROM on the first visit and keep it in the ROM library (IndexedDB). Without a ROM: a clear screen that explains it, not an error. CI cannot boot the machine. |
+| Screen | 640x400 mono or 320x200 color, 71/60 Hz | 512x342 mono, 60.15 Hz, fixed. No monitor selector. Square pixels. |
+| CPU clock | 8 000 000 Hz | 7 833 600 Hz (frame = 130 240 cycles) |
+| Audio | PSG, 48 000 Hz | 22 255 Hz, 8-bit PWM. The worklet must resample (or the context must run at that rate). |
+| Mouse | Two buttons, IKBD relative | **One button**. Relative through the VIA/SCC. The System accelerates the mouse. An absolute mode (follow the host cursor) is possible: PCE.js wrote the low-memory globals `MTemp`/`RawMouse`/`Mouse` (see `CORE_API.md`); decide if the page wants it. |
+| Keyboard | ST layout, Help/Undo | Mac Plus keyboard (M0110A): **Command** (`AltLeft` in PCE), **Option**, no Control on the original Plus keyboard (check PCE's key table), no function keys. New keymap and new on-screen keyboard. |
+| Joystick | Yes (IKBD) | **None.** Drop the joystick, the keyboard joystick and the gamepad. |
+| Floppy formats | `.st`, `.msa`, `.stx` (Pasti) | DiskCopy 4.2 (`.image`, `.dc42`), raw 400K/800K (`.img`, `.dsk`), maybe `.psi`/`.pri`. MacBinary-wrapped images may appear. `.image.rsrc` files beside images are Mac resource forks from copies: ignore them. |
+| Floppy file view | FAT12 (`st_image.js`): list, read, add files | **MFS** (400K, System 1-2) and **HFS** (800K, System 3+): a new reader. Adding files to HFS is much harder than FAT12: plan it as its own step. Files have resource forks and type/creator codes. |
+| Disk change | Eject + insert with a 0.5 s gap (finding 27 of pce_ST) | The Mac ejects floppies by itself (software eject, PCE message `disk.eject`). The page must follow the Mac's ejects and offer insert; the "Download" of a floppy must flush it first. To study. |
+| Hard disk | ACSI, FAT16, C:/D:, built by `hd_image.js` | **SCSI** (ID 6, PCE drive 128). Blank disks need an Apple partition map and a driver; the Mac's own "HD SC Setup" (on System Tools) may format a blank image. To study. |
+| Snapshots | Heap dump (works for any PCE machine) | Same technique. Test it again for the Mac (disk files are outside the heap). |
+| Boot time | ~18 s emulated (floppy time-outs) | ~7 s to the "?" floppy, ~12.5 s to the Finder from a floppy |
+
+## Inventory of `reference/pce_ST/`
+
+Action: **Copy** (rename only), **Adapt** (keep the structure, change for the Mac),
+**Replace** (write new code for the Mac, the ST file is only an example), **Drop**.
+
+### Core, build and scripts
+
+| File | Action | Notes | Done |
+|---|---|---|---|
+| `core/st_glue.c` | Replace | `core/mac_glue.c` (phase 1). Media functions (insert, eject, flush, hard disks, activity LEDs) are still to add. | Partly |
+| `core/st_config.js` | Replace | `core/mac_config.js` (phase 1). | Yes |
+| `scripts/build-core.sh`, `build_dirs.sh` | Adapt | Done in phase 1. | Yes |
+| `scripts/serve.js` | Copy | Static server, no dependencies. With the first page. | |
+| `scripts/make-dist.sh`, `dist.htaccess` | Adapt | With deployment. | |
+| `.github/workflows/publish-web.yml` | Adapt | The workflow cannot run tests that need the ROM; they will print `NOT RUN`. | |
+
+### Page and run loop (phase 2, step 1)
+
+| File | Action | Notes | Done |
+|---|---|---|---|
+| `web/js/core/st_app.js` | Adapt | -> `mac_app.js` (`PCE_MACApp`): create, run loop, frame pacing (60.15 Hz), audio queue, input, snapshots. Remove ST media rules (finding 27 gap, STX, ACSI, keypad joystick). | |
+| `web/js/core/app_proxy.js` | Adapt | Same message shape. | |
+| `web/emulator_worker.js` | Adapt | Loads `pce_mac_core.js` and `mac_config.js`. | |
+| `web/js/core/keymap.js` | Replace | Browser `KeyboardEvent.code` -> PCE key names for the Mac (Meta/Alt -> Command, Option). | |
+| `web/js/render/gl.js`, `software.js`, `shaders/*` | Copy | Variable size already; 512x342. The CRT shader's color bleeding is less useful on a mono Mac: decide. | |
+| `web/js/audio/worklet.js` | Adapt | 22 255 Hz source. | |
+| `web/index.html`, `web/style.css`, `web/js/app/ui.js`, `web/js/app/pce_st.js`, `web/assets/leds.png` | Adapt | Remove ST controls (monitor selector, joystick, keyboard joystick, hard-disk ACSI panel for now). Add the ROM request flow. | |
+| `web/vendor/*` | Copy | Font Awesome and fonts; add their notices to `NOTICE.md`. | |
+| `tests/browser/cdp.js` | Copy | DevTools client. | |
+| `tests/browser/browser.test.js` | Adapt | Port the tests of each piece with it. Tests that boot the Mac need the ROM: give the test page the user's ROM from `roms/user/` and report `NOT RUN` without it. | |
+
+### Library (phase 2, step 2)
+
+| File | Action | Notes | Done |
+|---|---|---|---|
+| `web/js/core/rom_library.js` | Adapt | **First**: the page cannot start without it. Mac ROM sizes (64K for 128K/512K Macs, 128K for Plus/512Ke). Check the checksum (first 4 bytes) to name the ROM. | |
+| `web/js/core/disk_library.js`, `web/js/app/disk_library_ui.js` | Adapt | Formats: DiskCopy 4.2 and raw. Revisions from guest writes. Remove STX and FAT12-specific code. | |
+| `web/js/core/library_archive.js`, `library_package.js`, `snapshot_codec.js` | Copy | Generic (packages, ZIP-like archive, snapshot compression). Keep the archive contract fixture test. | |
+| `web/js/core/st_image.js` | Replace | `mac_image.js`: DiskCopy 4.2 header and checksums; MFS and HFS directory reader (list and read files). Writing files: later, own step. | |
+| `web/js/core/stx_convert.js` | Drop | Pasti is ST-only. | |
+| `web/js/app/snapshot_ui.js` | Adapt | | |
+
+### Automation (phase 2, step 3)
+
+| File | Action | Notes | Done |
+|---|---|---|---|
+| `automation/headless.js`, `automation/mcp_server.js`, `AUTOMATION.md` | Adapt | Same API shape; Mac screen, keys and media. | |
+| `tests/automation/*` | Adapt | Need the ROM for most tests. | |
+
+### Remote sync and hard disks (phase 2, step 4)
+
+| File | Action | Notes | Done |
+|---|---|---|---|
+| `web/js/app/remote_library.js`, `remote_workspace.js`, `remote_sync_ui.js`, `tests/library/remote_*` | Copy | WebDAV sync is generic. Change the folder names and the file types it accepts. | |
+| `web/js/core/hd_image.js`, `hd_library.js`, `web/js/app/harddisk_ui.js`, `hd_remote.js` | Replace / Adapt | SCSI instead of ACSI; no FAT16 builder. The library and the WebDAV button carry over. | |
+
+### Input extras
+
+| File | Action | Notes | Done |
+|---|---|---|---|
+| `web/js/app/keyboard.js` | Replace | On-screen Mac Plus keyboard. | |
+| `web/js/app/joystick.js`, `gamepad.js`, `tests/library/gamepad.test.js` | Drop | The Mac Plus has no joystick. | |
+
+### Documents
+
+| File | Action | Notes |
+|---|---|---|
+| `implementation/WEB.md` | Adapt | Becomes this project's `implementation/WEB.md` with the first page. Its "Known traps when writing tests" apply as they are. |
+| `implementation/LIBRARY.md` | Adapt | With the library. |
+| `DEPLOY.md` | Adapt | With deployment. |
+| `implementation/NOTES.md` (pce_ST) | Read | Many findings apply to the shell (test isolation, painting decoupled from emulation, the hidden-library click bug, drag-and-drop traps). Read the ones for each piece before porting it. |
+| `implementation/jsA8E_integration.md` | Read | Background on the shell's design. |
+
+## Order
+
+1. **Phase 2, step 1: the page runs the Mac.** `serve.js`, `mac_app.js`, proxy, worker,
+   keymap, renderer, worklet, a reduced `index.html`/`ui.js`, `rom_library.js` with the
+   "give me your ROM" flow, one floppy from a file picker. Browser tests: boot to "?"
+   and to the Finder with the user's files, keyboard, mouse (Pointer Lock), audio,
+   pause, turbo.
+2. **Step 2: the library.** Disk library with DiskCopy/raw, snapshots, file view (MFS/HFS
+   read only).
+3. **Step 3: automation and MCP.**
+4. **Step 4: remote sync, SCSI hard disks, on-screen keyboard, deployment.**
+
+Questions to settle on the way are in `REQUIREMENTS.md` ("Open questions").

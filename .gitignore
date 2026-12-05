@@ -1,0 +1,5 @@
+/build/
+/dist/
+# Apple ROMs and system software are copyrighted: they stay on the user's machine.
+roms/user/*
+!roms/user/README.md

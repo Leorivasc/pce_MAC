@@ -130,7 +130,8 @@ the device, so the samples go to the worklet unchanged. The worklet is pce_ST's 
 - **Memory**: a drop-down list in the top bar (1, 2, 2.5, 4 MB; default 4 MB). A change
   restarts the machine and is remembered (`pce_mac_ram_kb`).
 - **Floppy**: the floppy button adds the image to the library (or a new revision of the
-  entry with the same name) and inserts it into the internal drive; the save button
+  entry with the same name, when it is in no drive) and inserts it into a free drive (the
+  internal one first; the page never takes a floppy out of the Mac); the save button
   downloads it with the Mac's changes (or the last floppy the Mac ejected).
 - **Layouts**: *Work* (the library beside the screen, default) and *Emulation* (the screen
   alone), with a splitter; the library and snapshot buttons show and hide their panels.

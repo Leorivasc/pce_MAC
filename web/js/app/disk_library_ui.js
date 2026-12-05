@@ -16,6 +16,10 @@
   // "Int." and "Ext.": the internal and the external drive.
   function driveLabel(slot) { return (slot | 0) === 1 ? "Ext." : "Int."; }
   function driveName(slot) { return (slot | 0) === 1 ? "the external drive" : "the internal drive"; }
+  function capitalize(text) { return text.charAt(0).toUpperCase() + text.slice(1); }
+
+  // The Mac ejects its floppies itself; the panel never takes one out of a drive.
+  const EJECT_HINT = "To take it out, eject it in the Mac: drag its icon to the Trash, or choose Eject in the Finder's File menu.";
 
   function formatSize(bytes) {
     const size = Math.max(0, bytes | 0);
@@ -257,7 +261,7 @@
       if (!mounted.length) {
         const empty = document.createElement("span");
         empty.className = "disklib-mounted-empty";
-        empty.textContent = "No disk images mounted";
+        empty.textContent = "No floppy in the drives";
         mountedListEl.appendChild(empty);
         return;
       }
@@ -273,23 +277,15 @@
         path.textContent = mountedPath(info);
         path.title = path.textContent;
         row.appendChild(path);
-        const unmount = document.createElement("button");
-        unmount.type = "button";
-        unmount.className = "disklib-action-btn";
-        unmount.title = "Take it out of " + driveName(info.mountedSlot);
-        unmount.innerHTML = '<i class="fa-solid fa-eject"></i> Unmount';
-        unmount.addEventListener("click", function () {
-          setStatus("Unmounting " + info.name + "...", "busy");
-          library.unmountFile(info.id).then(function () {
-            setStatus("Unmounted " + info.name, "success");
-            render();
-          }).catch(function (err) {
-            setStatus(err && err.message ? err.message : "Unmount failed", "error");
-          });
-        });
-        row.appendChild(unmount);
+        // No button takes the floppy out: the Mac ejects its floppies itself, and taking one
+        // out from here would break the system (see EJECT_HINT).
+        row.title = EJECT_HINT;
         mountedListEl.appendChild(row);
       });
+      const hint = document.createElement("span");
+      hint.className = "disklib-mounted-empty";
+      hint.textContent = EJECT_HINT;
+      mountedListEl.appendChild(hint);
     }
 
     function renderTrash() {
@@ -360,6 +356,9 @@
     function render() {
       const allFiles = typeof library.listFiles === "function" ? library.listFiles() : [];
       renderMounted(allFiles);
+      // The drives that hold a floppy: no check box inserts into them.
+      const occupied = new Set(allFiles.filter(function (info) { return info.mountedSlot >= 0; })
+        .map(function (info) { return info.mountedSlot; }));
       if (trashMode) {
         renderTrash();
         return;
@@ -541,22 +540,24 @@
           driveChk.type = "checkbox";
           driveChk.className = "disklib-drive-chk";
           driveChk.checked = info.mountedSlot === drive;
-          driveChk.disabled = pending.has(info.id + ":" + drive);
-          driveChk.title =
-            driveChk.checked ? "Take it out of " + driveName(drive) : "Insert in " + driveName(drive);
+          // A check box only inserts: into a free drive, a floppy that is in no drive.
+          const usable = info.mountedSlot < 0 && !occupied.has(drive);
+          driveChk.disabled = !usable || pending.has(info.id + ":" + drive);
+          driveChk.title = driveChk.checked
+            ? "In " + driveName(drive) + ". " + EJECT_HINT
+            : info.mountedSlot >= 0
+              ? "In " + driveName(info.mountedSlot) + ". " + EJECT_HINT
+              : occupied.has(drive)
+                ? capitalize(driveName(drive)) + " has a floppy. " + EJECT_HINT
+                : "Insert in " + driveName(drive);
           driveChk.addEventListener("change", function () {
+            if (!driveChk.checked) return;
             const key = info.id + ":" + drive;
             pending.add(key);
             render();
-            const operation = driveChk.checked
-              ? library.mountFile(info.id, drive)
-              : library.unmountFile(info.id);
-            Promise.resolve(operation)
+            Promise.resolve(library.mountFile(info.id, drive))
               .then(function () {
-                const message = driveChk.checked
-                  ? "Inserted " + info.name + " in " + driveName(drive)
-                  : "Unmounted " + info.name;
-                setStatus(message, "success");
+                setStatus("Inserted " + info.name + " in " + driveName(drive), "success");
               })
               .catch(function (err) {
                 setStatus(err && err.message ? err.message : "Unable to change drive mount", "error");

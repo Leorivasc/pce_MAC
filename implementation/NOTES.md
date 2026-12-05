@@ -59,7 +59,7 @@ scripts/build-core.sh                         # ~25 s under WSL -> build/out/
 node tests/core/core.test.js                  # 31 tests, ~15 s (11 need roms/user/)
 node tests/core/mac_app.test.js               # 16 tests, ~5 s (3 need roms/user/)
 for t in mac_config build_script serve keymap rom_library mac_image library_archive library_package disk_library snapshot_codec; do node tests/library/$t.test.js || break; done
-node tests/browser/browser.test.js            # 28 tests, ~2 min, Chrome (8 need roms/user/)
+node tests/browser/browser.test.js            # 31 tests, ~2 min, Chrome (8 need roms/user/)
 node tests/core/core.test.js --only=Finder    # one test
 ```
 
@@ -222,6 +222,28 @@ and the next test failed because of it; the runner now closes those pages.
   `loadSnapshot` refuses with "does not match this machine's memory layout".
 - `mac_app` has a `time` option (the RTC's start, as `pce_mac_set_time`) for repeatable
   runs; the page uses the real time.
+
+### 13. The page never takes a floppy out of the Mac (2026-12-05; bug found by the user)
+
+On the Atari ST the user takes a floppy out by hand; the Mac ejects its floppies itself
+(Finder: drag the icon to the Trash, or File > Eject). The library panel, ported from
+pce_ST, could take a floppy out of a drive (an "Unmount" button, the drive check boxes,
+inserting over a floppy, a new revision or the delete of a floppy in a drive, the toolbar
+button on a full internal drive). Doing that while the Mac uses the floppy is like pulling
+it out of a real Mac: **the system breaks** (seen by the user).
+
+Rule now: while there is a machine, the page never takes out a floppy the Mac has and never
+inserts over one. The library's `mountDisk`/`unmountDisk` callbacks (`ui.js`) refuse with
+"The Mac is using the floppy in the ... drive. Eject it in the Mac first: ...", so every
+library operation that would do it fails cleanly before it changes anything. The panel has
+no button to take a floppy out; its drive check boxes only insert a floppy that is in no
+drive into a free drive, and say how to eject. The toolbar button uses a free drive (the
+internal one first) and says so when both are full. A floppy leaves a drive only when the
+Mac ejects it (`floppyEjected`). Without a machine (no ROM) the library may still change
+floppies. `PCE_MACApp.mountFloppy`/`unmountFloppy` themselves still take floppies out (for
+tests and later automation); the rule is in the page. Tests: three browser tests (written
+first, they failed) and the revision test, changed: a new revision of a floppy in a drive is
+now refused.
 
 ### Building on a Windows drive
 

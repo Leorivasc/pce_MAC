@@ -413,16 +413,88 @@ test("library: a raw image without a volume is given a DiskCopy header; a file t
   await page.close();
 });
 
-test("library: the floppy button adds the file to the library and inserts it; the same name again is a new revision", async function () {
+test("library: the floppy button adds the file to the library and inserts it; the same name again is a new revision, but not while it is in a drive", async function () {
   const page = await openPage();
   await loadRom(page, FAKE_ROM);
-  await insertFloppy(page, blankImage("Disk"), "Disk.image");
-  await page.waitFor(LIBRARY_NAMES + " === 'Disk.image'", 10000, "in the library");
+  await page.evaluate(uploadFiles([{ name: "Disk.image", bytes: blankImage("Disk") }]));
+  await page.waitFor(LIBRARY_NAMES + " === 'Disk.image'", 10000, "in the library, in no drive");
   const second = MacImage.createDiskCopy(Buffer.alloc(819200, 0x11), { name: "Disk" });
   await page.evaluate(pickFile("disk1", second, "Disk.image"));
   await page.waitFor("PCE_MAC_LIBRARY.listRevisions(PCE_MAC_LIBRARY.listAllFiles()[0].id).length === 2", 10000, "a second revision");
   assert.equal(await page.evaluate(LIBRARY_NAMES), "Disk.image");
   await page.waitFor("PCE_MAC_APP.flushFloppy(0).then(function (f) { return f && f.bytes[84] === 0x11; })", 10000, "the new revision is in the drive");
+  // Now the Mac has it: the same name again would take it out from under the Mac.
+  const third = MacImage.createDiskCopy(Buffer.alloc(819200, 0x22), { name: "Disk" });
+  await page.evaluate(pickFile("disk1", third, "Disk.image"));
+  await page.waitFor("/Eject it in the Mac first/.test(document.getElementById('statusLine').textContent)", 10000, "refused");
+  assert.equal(await page.evaluate("PCE_MAC_LIBRARY.listRevisions(PCE_MAC_LIBRARY.listAllFiles()[0].id).length"), 2);
+  assert.equal(await page.evaluate("PCE_MAC_APP.flushFloppy(0).then(function (f) { return f.bytes[84]; })"), 0x11);
+  await page.close();
+});
+
+// The Mac ejects its floppies itself (Finder: drag the icon to the Trash, or File > Eject).
+// Taking a floppy out from the page while the Mac has it is like pulling it out of a real
+// Mac: the system breaks. The page must never do it while there is a machine.
+const EJECT_IN_MAC = /The Mac is using the floppy in the internal drive\. Eject it in the Mac first/;
+
+async function twoEntriesOneInDrive(page) {
+  await page.evaluate(uploadFiles([{ name: "A.image", bytes: blankImage("A") }, { name: "B.image", bytes: blankImage("B") }]));
+  await page.waitFor(LIBRARY_NAMES + " === 'A.image,B.image'", 10000, "two entries");
+  await page.evaluate("window.__id = function (n) { return PCE_MAC_LIBRARY.listFiles('root').find(function (f) { return f.name === n; }).id; }; true");
+  await page.evaluate("PCE_MAC_LIBRARY.mountFile(__id('A.image'), 0).then(function () { return true; })");
+  await page.waitFor("PCE_MAC_APP.getFloppyInfo(0) && PCE_MAC_APP.getFloppyInfo(0).name === 'A.image'", 10000, "A in the internal drive");
+}
+
+async function rejectionOf(page, expression) {
+  return page.evaluate("(" + expression + ").then(function () { return 'done'; }, function (e) { return e.message; })");
+}
+
+test("library: a floppy the Mac has is never taken out from the page (insert over it, take it out, new revision, delete)", async function () {
+  const page = await openPage();
+  await loadRom(page, FAKE_ROM);
+  await twoEntriesOneInDrive(page);
+  assert.match(await rejectionOf(page, "PCE_MAC_LIBRARY.mountFile(__id('B.image'), 0)"), EJECT_IN_MAC);
+  assert.match(await rejectionOf(page, "PCE_MAC_LIBRARY.unmountFile(__id('A.image'))"), EJECT_IN_MAC);
+  assert.match(await rejectionOf(page, "PCE_MAC_LIBRARY.mountFile(__id('A.image'), 1)"), EJECT_IN_MAC);
+  assert.match(await rejectionOf(page, "PCE_MAC_LIBRARY.replaceFile(__id('A.image'), 'A.image', new Uint8Array(" + JSON.stringify(Array.from(blankImage("A2").subarray(0, 4))) + "))"), EJECT_IN_MAC);
+  assert.match(await rejectionOf(page, "PCE_MAC_LIBRARY.deleteFile(__id('A.image'))"), EJECT_IN_MAC);
+  assert.equal(await page.evaluate("PCE_MAC_APP.getFloppyInfo(0).name"), "A.image");
+  assert.equal(await page.evaluate("PCE_MAC_APP.hasMountedFloppy(1)"), false);
+  assert.equal(await page.evaluate("PCE_MAC_LIBRARY.listFiles('root').find(function (f) { return f.name === 'A.image'; }).mountedSlot"), 0);
+  await noPageErrors(page);
+  await page.close();
+});
+
+test("library: the panel offers no way to take out a floppy that is in a drive, and says how to eject it", async function () {
+  const page = await openPage();
+  await loadRom(page, FAKE_ROM);
+  await twoEntriesOneInDrive(page);
+  await page.waitFor("/Int\\./.test(document.querySelector('.disklib-mounted-list').textContent)", 5000, "the drive list");
+  const ui = await page.evaluate(`(function () {
+    var rows = Array.from(document.querySelectorAll('.disklib-list .disklib-row'));
+    var a = rows.find(function (r) { return /A\\.image/.test(r.textContent); }).querySelectorAll('.disklib-drive-chk');
+    var b = rows.find(function (r) { return /B\\.image/.test(r.textContent); }).querySelectorAll('.disklib-drive-chk');
+    return { buttons: document.querySelectorAll('.disklib-mounted-list button').length,
+      hint: document.querySelector('.disklib-mounted-list').textContent,
+      aInt: a[0].disabled, aExt: a[1].disabled, bInt: b[0].disabled, bExt: b[1].disabled, aTitle: a[0].title };
+  })()`);
+  assert.equal(ui.buttons, 0, "no button takes a floppy out");
+  assert.match(ui.hint, /eject it in the Mac/i);
+  assert.deepEqual([ui.aInt, ui.aExt, ui.bInt, ui.bExt], [true, true, true, false], "only B into the free external drive");
+  assert.match(ui.aTitle, /drag its icon to the Trash/);
+  await page.close();
+});
+
+test("library: the floppy button uses a free drive; with both drives in use it says to eject one in the Mac", async function () {
+  const page = await openPage();
+  await loadRom(page, FAKE_ROM);
+  await insertFloppy(page, blankImage("One"), "One.image");
+  await page.evaluate(pickFile("disk1", blankImage("Two"), "Two.image"));
+  await page.waitFor("PCE_MAC_APP.getFloppyInfo(1) && PCE_MAC_APP.getFloppyInfo(1).name === 'Two.image'", 10000, "the second floppy in the external drive");
+  assert.equal(await page.evaluate("PCE_MAC_APP.getFloppyInfo(0).name"), "One.image");
+  await page.evaluate(pickFile("disk1", blankImage("Three"), "Three.image"));
+  await page.waitFor("/Both drives have a floppy\\. Eject one in the Mac first/.test(document.getElementById('statusLine').textContent)", 10000, "the message");
+  assert.deepEqual(await page.evaluate("[PCE_MAC_APP.getFloppyInfo(0).name, PCE_MAC_APP.getFloppyInfo(1).name]"), ["One.image", "Two.image"]);
   await page.close();
 });
 

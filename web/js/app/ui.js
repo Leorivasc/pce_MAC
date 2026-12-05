@@ -158,15 +158,31 @@
     const mountedIds = [null, null];     // library entry in each drive
     // A floppy the Mac ejected: its last bytes wait here until the library has taken them.
     const ejectedBytes = [null, null];
+    // The Mac ejects its floppies itself. Taking one out from the page while the Mac has it
+    // is like pulling it out of a real Mac: the system breaks. So while there is a machine,
+    // the page never takes out a floppy the Mac has, and never inserts over one; every
+    // library operation that would do it (insert, take out, new revision, delete of a
+    // floppy in a drive) is refused with this message. Only a floppy the Mac ejected leaves.
+    function driveName(slot) { return slot === 1 ? "external" : "internal"; }
+    function macHasFloppy(slot) { return app.isReady() && app.hasMountedFloppy(slot) && !ejectedBytes[slot]; }
+    function ejectInMacError(slot) {
+      return new Error("The Mac is using the floppy in the " + driveName(slot) + " drive. Eject it in the Mac first: " +
+        "drag its icon to the Trash, or choose Eject in the Finder's File menu.");
+    }
     const library = PCE_MACDiskLibrary.createApi().create({
       mountDisk: async function (bytes, name, slot, details) {
+        if (macHasFloppy(slot)) throw ejectInMacError(slot);
         const result = await app.mountFloppy(slot, bytes, name);
         if (!result || !result.ok) throw new Error("The Mac cannot use " + name + " (not a 400K or 800K floppy image it can read)");
         mountedIds[slot] = details && details.diskLibraryId || null;
         ejectedBytes[slot] = null;
         return { imageIndex: slot, deviceSlot: slot };
       },
-      unmountDisk: function (slot) { mountedIds[slot] = null; return app.unmountFloppy(slot); },
+      unmountDisk: function (slot) {
+        if (macHasFloppy(slot)) return Promise.reject(ejectInMacError(slot));
+        mountedIds[slot] = null;
+        return app.unmountFloppy(slot);
+      },
       getMountedDiskForDeviceSlot: function (slot) {
         return mountedIds[slot] ? { libraryId: mountedIds[slot], imageIndex: slot } : null;
       },
@@ -468,9 +484,10 @@
         : ejectedFloppy
           ? "Save the floppy the Mac ejected (" + ejectedFloppy.name + ")."
           : "Save the floppy (no floppy is inserted).";
-      $("toolbarDiskOpen").title = info
-        ? "Internal drive: " + info.name + ". Click to insert another image."
-        : "Insert a floppy disk image (DiskCopy 4.2 .image, or raw .img/.dsk) in the internal drive.";
+      const ext = app.getFloppyInfo(1);
+      $("toolbarDiskOpen").title = info && ext
+        ? "Both drives have a floppy (" + info.name + ", " + ext.name + "). To insert another one, eject one in the Mac first."
+        : "Insert a floppy disk image (DiskCopy 4.2 .image, or raw .img/.dsk) in a free drive (the internal one first).";
     }
 
     function updateStatus() {
@@ -665,6 +682,9 @@
           throw new Error("The Mac cannot use " + file.name + " (" + err.message.replace(file.name + ": ", "") + ")");
         }
         await libraryReady;
+        // The first drive the Mac is not using (the page never takes a floppy out of it).
+        const slot = !macHasFloppy(0) ? 0 : !macHasFloppy(1) ? 1 : -1;
+        if (slot < 0) throw new Error("Both drives have a floppy. Eject one in the Mac first: drag its icon to the Trash, or choose Eject in the Finder's File menu.");
         let info;
         try {
           info = await library.addFile(converted.name, converted.bytes, "root");
@@ -673,7 +693,7 @@
           const same = library.listFiles("root").filter(function (f) { return f.name.toUpperCase() === converted.name.toUpperCase(); })[0];
           info = await library.replaceFile(same.id, converted.name, converted.bytes);
         }
-        await library.mountFile(info.id, 0);
+        await library.mountFile(info.id, slot);
         ejectedFloppy = null;
         showMessage("Inserted " + converted.name);
       } catch (err) {

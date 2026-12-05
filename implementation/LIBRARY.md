@@ -42,6 +42,13 @@ the library does not know the emulator, so most of it is unchanged.
 
 ## The page and the Mac
 
+- **The Mac ejects, the page never does** (`NOTES.md`, finding 13). While there is a
+  machine, the library cannot take out a floppy the Mac has or insert over one: insert,
+  take out, a new revision and delete of a floppy in a drive are refused with a message
+  that says how to eject it in the Mac (drag its icon to the Trash, or File > Eject). The
+  panel has no "take out" button; a drive check box only inserts into a free drive. The
+  toolbar button uses a free drive.
+
 - **Save-back:** the worker reports `modified` while the Mac has unsaved changes; the page
   waits 1.5 s and calls `library.onDiskMediaChanged(slot)`, which pulls the image
   (`flushFloppy`) and keeps it as a new revision (only when the bytes changed). The library
@@ -51,7 +58,8 @@ the library does not know the emulator, so most of it is unchanged.
   nothing) and calls `unmountFile`. The entry becomes a new revision and is shown out of
   the drive.
 - **Toolbar floppy button:** the file goes into the library's top folder (a new entry, or
-  a new revision of the entry with the same name) and into the internal drive.
+  a new revision of the entry with the same name, when that entry is in no drive) and
+  into a free drive (the internal one first); with both drives full it says to eject one.
 - **Layouts:** *Work* (the library in a column beside the screen, the default, with a
   splitter) and *Emulation* (the screen alone). The choice and the column width are kept
   (`pce_mac_layout_scheme`, `pce_mac_layout_column_ratio`). Below 980 px the tools go under

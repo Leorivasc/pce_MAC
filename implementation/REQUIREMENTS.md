@@ -40,8 +40,10 @@ step, as pce_ST did for the Atari ST.
 These were the open questions of phase 1.
 
 1. **Mouse:** relative only, with Pointer Lock, as pce_ST. No absolute mode.
-2. **CRT filter:** a monochrome CRT look (scan lines, glow, no color bleeding). The
-   color bleeding of pce_ST's filter is removed.
+2. **CRT filter:** a monochrome CRT look, no color bleeding. Changed the same day after
+   the first version (soft glow and blur) looked poor: the sharp picture is the default,
+   and the filter is optional and sharp too (flat pixels with a narrow soft edge, light
+   scan lines on large screens, a little curvature, rounded corners).
 3. **RAM:** the user selects it in a drop-down list in the top bar (the sizes that
    `core/mac_config.js` accepts: 1, 2, 2.5 and 4 MB). A change restarts the machine.
    The default stays 4 MB.

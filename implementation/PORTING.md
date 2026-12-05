@@ -60,7 +60,7 @@ Action: **Copy** (rename only), **Adapt** (keep the structure, change for the Ma
 | `web/js/core/app_proxy.js` | Adapt | Same message shape. | Yes (`onFloppyEjected`) |
 | `web/emulator_worker.js` | Adapt | Loads `pce_mac_core.js` and `mac_config.js`. | Yes |
 | `web/js/core/keymap.js` | Replace | Browser `KeyboardEvent.code` -> PCE key names for the Mac (Meta/Alt -> Command, Option). | Yes (Alt/Meta = Command, Ctrl/AltGr = Option; `tests/library/keymap.test.js`) |
-| `web/js/render/gl.js`, `software.js`, `shaders/*` | Adapt | Variable size already; 512x342. The CRT shader becomes a monochrome CRT look: scan lines and glow, no color bleeding (decision). | Yes |
+| `web/js/render/gl.js`, `software.js`, `shaders/*` | Adapt | Variable size already; 512x342. The CRT shader becomes a monochrome, sharp CRT look, off by default (decision; `WEB.md`). | Yes |
 | `web/js/audio/worklet.js` | Adapt | 22 255 Hz source. | Yes (the AudioContext runs at 22 255 Hz) |
 | `web/index.html`, `web/style.css`, `web/js/app/ui.js`, `web/js/app/pce_st.js`, `web/assets/leds.png` | Adapt | Remove ST controls (monitor selector, joystick, keyboard joystick, hard-disk ACSI panel for now). Add the ROM request flow and the RAM drop-down list in the top bar. The page does not say where to get Apple's system software. | Yes, reduced: one theme, no phone layout yet, no panels (`WEB.md`) |
 | `web/vendor/*` | Copy | Font Awesome and fonts; add their notices to `NOTICE.md`. | Yes |

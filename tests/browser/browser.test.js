@@ -268,17 +268,19 @@ test("turbo runs faster than real time and goes back to real time", async functi
   await page.close();
 });
 
-test("the CRT filter renders with WebGL2; its button switches it and remembers the choice", async function () {
+test("the CRT filter is off at first (sharp picture); its button turns it on with WebGL2 and the choice is remembered", async function () {
   let page = await openPage("");
   await loadRom(page, FAKE_ROM);
-  const before = await page.evaluate("({ crt: PCE_MAC_APP.getCrtEnabled(), backend: PCE_MAC_APP.getRendererBackend() })");
-  assert.deepEqual(before, { crt: true, backend: "webgl2" });
+  const before = await page.evaluate("({ crt: PCE_MAC_APP.getCrtEnabled(), backend: PCE_MAC_APP.getRendererBackend(), pressed: document.getElementById('btnCrt').getAttribute('aria-pressed') })");
+  assert.deepEqual(before, { crt: false, backend: "webgl2", pressed: "false" });
   await page.evaluate("__click('btnCrt')");
-  assert.equal(await page.evaluate("PCE_MAC_APP.getCrtEnabled()"), false);
-  assert.equal(await page.evaluate("localStorage.getItem('pce_mac_crt_enabled')"), "false");
+  assert.equal(await page.evaluate("PCE_MAC_APP.getCrtEnabled()"), true);
+  assert.equal(await page.evaluate("localStorage.getItem('pce_mac_crt_enabled')"), "true");
   await page.close(true);
   page = await openPage("");
-  assert.equal(await page.evaluate("PCE_MAC_APP.getCrtEnabled()"), false);
+  assert.equal(await page.evaluate("PCE_MAC_APP.getCrtEnabled()"), true);
+  await page.evaluate("__click('btnCrt')");
+  assert.equal(await page.evaluate("localStorage.getItem('pce_mac_crt_enabled')"), "false");
   await noPageErrors(page);
   await page.close();
 });

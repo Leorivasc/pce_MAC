@@ -39,7 +39,9 @@ names are all in English. Conversations about the project may be in any language
 
 ## Decisions for phase 2 (user, 2026-12-05)
 
-Pointer Lock mouse (relative only); monochrome CRT look (no color bleeding); RAM in a
+Pointer Lock mouse (relative only); monochrome CRT look (no color bleeding), and after
+the first version looked poor, the sharp picture by default with a sharp CRT filter as an
+option (`WEB.md`, "Rendering"); RAM in a
 drop-down list in the top bar (1, 2, 2.5, 4 MB; default 4 MB; a change restarts the
 machine); name `pce_MAC`, remote later; Mac Plus and 512Ke ROMs accepted; the page does
 not say where to get system software. Details in `REQUIREMENTS.md` ("Decisions").

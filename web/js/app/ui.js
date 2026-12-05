@@ -77,10 +77,10 @@
     const romNoticeClose = $("romNoticeClose");
     const romNoticeLoad = $("romNoticeLoad");
 
-    // The CRT filter starts as stored in the preferences; "?crt=0" or "?crt=1" in
-    // the URL overrides it for this session (it is not stored).
+    // The CRT filter is off by default (the sharp picture); the user's choice is stored.
+    // "?crt=0" or "?crt=1" in the URL overrides it for this session (it is not stored).
     const urlCrt = new URLSearchParams(window.location.search).get("crt");
-    let crtEnabled = urlCrt === "0" ? false : urlCrt === "1" ? true : readPref(KEYS.crt) !== "false";
+    let crtEnabled = urlCrt === "0" ? false : urlCrt === "1" ? true : readPref(KEYS.crt) === "true";
     let renderW = 0;
     let renderH = 0;
     let pendingRunPause = null;           // "start" | "pause" while a request is in flight

@@ -88,9 +88,12 @@ passed (at most 100 ms of catch-up, at most 50 ms of work per tick); turbo runs 
 
 - **WebGL2** (`gl.js`): a decode pass to a scene texture (2x horizontal oversampling) and
   the CRT pass to the canvas. With the filter off: nearest-neighbor, square pixels.
-- **The CRT filter is monochrome** (decision of 2026-12-05): curved glass, scan lines, a
-  soft glow around white pixels, a slightly cool white, vignette and rounded corners. No
-  color bleeding and no RGB shadow mask (a black-and-white tube has neither).
+- **The CRT filter is monochrome and off by default** (decisions of 2026-12-05). The
+  Mac's picture is made of single-pixel dither patterns, and a blur turns them into a
+  gray smear with moire (the first version did). So the filter keeps pixels sharp: flat
+  inside, a soft edge one output pixel wide ("sharp bilinear"); thin scan lines only when
+  a Mac row has 3 or more output pixels; a slightly cool white, a weak vignette, a gently
+  curved glass and rounded corners. No color bleeding, no glow, no RGB shadow mask.
 - **Canvas 2D** (`software.js`) is the fallback when WebGL2 is unavailable (no filter).
 - The page sizes the canvas at **512:342** (square pixels) and tells the worker the
   physical pixel size, so the filter works at the display's real resolution.
@@ -128,7 +131,8 @@ the device, so the samples go to the worklet unchanged. The worklet is pce_ST's 
 - **Floppy**: the floppy button inserts an image into the internal drive; the save
   button downloads it with the Mac's changes (or the last floppy the Mac ejected).
 - **Status line**: paused/fps/speed/size and the last message (insert, eject, ROM name).
-- **CRT** (`pce_mac_crt_enabled`; `?crt=0|1` overrides it for one visit), turbo, audio,
+- **CRT** (off until the user turns it on; `pce_mac_crt_enabled`; `?crt=0|1` overrides it
+  for one visit), turbo, audio,
   fullscreen (display or workspace), mouse capture: as in pce_ST.
 
 Not ported yet: the floppy library and its panel, snapshots, the on-screen keyboard, the

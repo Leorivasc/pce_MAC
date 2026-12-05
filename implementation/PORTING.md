@@ -25,7 +25,8 @@ file is the plan and the record. Update the "Done" column when a piece is ported
 | Screen | 640x400 mono or 320x200 color, 71/60 Hz | 512x342 mono, 60.15 Hz, fixed. No monitor selector. Square pixels. |
 | CPU clock | 8 000 000 Hz | 7 833 600 Hz (frame = 130 240 cycles) |
 | Audio | PSG, 48 000 Hz | 22 255 Hz, 8-bit PWM. The worklet must resample (or the context must run at that rate). |
-| Mouse | Two buttons, IKBD relative | **One button**. Relative through the VIA/SCC. The System accelerates the mouse. An absolute mode (follow the host cursor) is possible: PCE.js wrote the low-memory globals `MTemp`/`RawMouse`/`Mouse` (see `CORE_API.md`); decide if the page wants it. |
+| Mouse | Two buttons, IKBD relative | **One button**. Relative through the VIA/SCC, with Pointer Lock as pce_ST (decision: no absolute mode). The System accelerates the mouse. |
+| RAM | Fixed per machine | Drop-down list in the top bar (1, 2, 2.5, 4 MB; default 4 MB). A change restarts the machine. |
 | Keyboard | ST layout, Help/Undo | Mac Plus keyboard (M0110A): **Command** (`AltLeft` in PCE), **Option**, no Control on the original Plus keyboard (check PCE's key table), no function keys. New keymap and new on-screen keyboard. |
 | Joystick | Yes (IKBD) | **None.** Drop the joystick, the keyboard joystick and the gamepad. |
 | Floppy formats | `.st`, `.msa`, `.stx` (Pasti) | DiskCopy 4.2 (`.image`, `.dc42`), raw 400K/800K (`.img`, `.dsk`), maybe `.psi`/`.pri`. MacBinary-wrapped images may appear. `.image.rsrc` files beside images are Mac resource forks from copies: ignore them. |
@@ -59,9 +60,9 @@ Action: **Copy** (rename only), **Adapt** (keep the structure, change for the Ma
 | `web/js/core/app_proxy.js` | Adapt | Same message shape. | |
 | `web/emulator_worker.js` | Adapt | Loads `pce_mac_core.js` and `mac_config.js`. | |
 | `web/js/core/keymap.js` | Replace | Browser `KeyboardEvent.code` -> PCE key names for the Mac (Meta/Alt -> Command, Option). | |
-| `web/js/render/gl.js`, `software.js`, `shaders/*` | Copy | Variable size already; 512x342. The CRT shader's color bleeding is less useful on a mono Mac: decide. | |
+| `web/js/render/gl.js`, `software.js`, `shaders/*` | Adapt | Variable size already; 512x342. The CRT shader becomes a monochrome CRT look: scan lines and glow, no color bleeding (decision). | |
 | `web/js/audio/worklet.js` | Adapt | 22 255 Hz source. | |
-| `web/index.html`, `web/style.css`, `web/js/app/ui.js`, `web/js/app/pce_st.js`, `web/assets/leds.png` | Adapt | Remove ST controls (monitor selector, joystick, keyboard joystick, hard-disk ACSI panel for now). Add the ROM request flow. | |
+| `web/index.html`, `web/style.css`, `web/js/app/ui.js`, `web/js/app/pce_st.js`, `web/assets/leds.png` | Adapt | Remove ST controls (monitor selector, joystick, keyboard joystick, hard-disk ACSI panel for now). Add the ROM request flow and the RAM drop-down list in the top bar. The page does not say where to get Apple's system software. | |
 | `web/vendor/*` | Copy | Font Awesome and fonts; add their notices to `NOTICE.md`. | |
 | `tests/browser/cdp.js` | Copy | DevTools client. | |
 | `tests/browser/browser.test.js` | Adapt | Port the tests of each piece with it. Tests that boot the Mac need the ROM: give the test page the user's ROM from `roms/user/` and report `NOT RUN` without it. | |
@@ -70,7 +71,7 @@ Action: **Copy** (rename only), **Adapt** (keep the structure, change for the Ma
 
 | File | Action | Notes | Done |
 |---|---|---|---|
-| `web/js/core/rom_library.js` | Adapt | **First**: the page cannot start without it. Mac ROM sizes (64K for 128K/512K Macs, 128K for Plus/512Ke). Check the checksum (first 4 bytes) to name the ROM. | |
+| `web/js/core/rom_library.js` | Adapt | **First**: the page cannot start without it. Accept the 128 KB ROMs of the Mac Plus and the Mac 512Ke (decision); refuse other sizes with a clear message. Check the checksum (first 4 bytes) to name the ROM. | |
 | `web/js/core/disk_library.js`, `web/js/app/disk_library_ui.js` | Adapt | Formats: DiskCopy 4.2 and raw. Revisions from guest writes. Remove STX and FAT12-specific code. | |
 | `web/js/core/library_archive.js`, `library_package.js`, `snapshot_codec.js` | Copy | Generic (packages, ZIP-like archive, snapshot compression). Keep the archive contract fixture test. | |
 | `web/js/core/st_image.js` | Replace | `mac_image.js`: DiskCopy 4.2 header and checksums; MFS and HFS directory reader (list and read files). Writing files: later, own step. | |
@@ -120,4 +121,5 @@ Action: **Copy** (rename only), **Adapt** (keep the structure, change for the Ma
 3. **Step 3: automation and MCP.**
 4. **Step 4: remote sync, SCSI hard disks, on-screen keyboard, deployment.**
 
-Questions to settle on the way are in `REQUIREMENTS.md` ("Open questions").
+The user's decisions (mouse, CRT look, RAM list, ROMs, name) are in `REQUIREMENTS.md`
+("Decisions"). New questions go in its "Open questions".

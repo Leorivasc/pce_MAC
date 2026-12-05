@@ -35,14 +35,21 @@ step, as pce_ST did for the Atari ST.
 | SCSI blank disks need a driver | "Create blank disk" may need a partition map and an Apple driver. | Try "HD SC Setup" from the System Tools floppy on a blank image first. |
 | Mouse acceleration | Tests and automation that move the mouse by pixels are not exact. | Small steps; or an absolute mode through the low-memory globals. |
 
+## Decisions (user, 2026-12-05)
+
+These were the open questions of phase 1.
+
+1. **Mouse:** relative only, with Pointer Lock, as pce_ST. No absolute mode.
+2. **CRT filter:** a monochrome CRT look (scan lines, glow, no color bleeding). The
+   color bleeding of pce_ST's filter is removed.
+3. **RAM:** the user selects it in a drop-down list in the top bar (the sizes that
+   `core/mac_config.js` accepts: 1, 2, 2.5 and 4 MB). A change restarts the machine.
+   The default stays 4 MB.
+4. **Name:** `pce_MAC` for now. The repository's remote is set up later by the user.
+5. **ROMs:** accept the Mac Plus and the Mac 512Ke ROMs (both 128 KB).
+6. **System software:** the page does not say where to get it. The user finds it. This
+   can be noted later.
+
 ## Open questions
 
-1. Absolute mouse (follow the host cursor, as PCE.js did) or only relative with
-   Pointer Lock (as pce_ST)? Or both?
-2. Keep the CRT filter (with color bleeding) for a black-and-white Mac, or a
-   simpler mono CRT look?
-3. RAM default: 4 MB (now) or 1 MB (as shipped)?
-4. Product name and the repository's remote (GitHub Pages like pce_ST?).
-5. Which ROMs to accept: only the Mac Plus (128 KB), or also the 512Ke (same ROM)?
-6. A free system disk cannot be bundled. Should the page link to where users can get
-   Apple's system software, or say nothing?
+(none now)

@@ -31,6 +31,13 @@ names are all in English. Conversations about the project may be in any language
   `git archive` from pce_ST. It is a plain copy, not a `git subtree` (see "PCE inside the
   repository").
 
+## Decisions for phase 2 (user, 2026-12-05)
+
+Pointer Lock mouse (relative only); monochrome CRT look (no color bleeding); RAM in a
+drop-down list in the top bar (1, 2, 2.5, 4 MB; default 4 MB; a change restarts the
+machine); name `pce_MAC`, remote later; Mac Plus and 512Ke ROMs accepted; the page does
+not say where to get system software. Details in `REQUIREMENTS.md` ("Decisions").
+
 ## How to build and test the core
 
 Requirements: `emsdk` 7.0.0 in `~/emsdk` (or `EMSDK_DIR`), Node, Python 3, make. On Windows:

@@ -32,7 +32,8 @@ the core glue and of its build script (`core/mac_glue.c`, `scripts/build-core.sh
 shell of the first page (`web/`: the page, its styles, the worker, the machine wrapper,
 the proxy, the renderers, the audio worklet, the ROM library, the floppy library with its
 package and archive code and its panel, the snapshot codec and panel), the development server
-(`scripts/serve.js`) and the browser test client (`tests/browser/cdp.js`). A read-only
+(`scripts/serve.js`), the browser test client (`tests/browser/cdp.js`) and the automation API
+and MCP server (`automation/`). A read-only
 copy of its source is kept in `reference/pce_ST/` for the port; what is copied from it
 into the project is listed in `implementation/PORTING.md`. pce_ST's shell itself comes
 from jsA8E (GPL v2, by Leo Rivas, based on A8E by AnimaInCorpore and Sascha Springer).
@@ -55,7 +56,9 @@ License: SIL Open Font License 1.1.
 
 ## Project code
 
-`core/`, `web/`, `scripts/` and `tests/` are this project's code, under GPL v2.
+`core/`, `web/`, `scripts/`, `automation/` and `tests/` are this project's code, under
+GPL v2. Project supervision: Leonel Rivas. Programming: Claude (Anthropic), through Claude
+Code.
 `core/mac_glue.c` is a derivative work of PCE's `src/arch/macplus/main.c` (same
 symbols, same license).
 

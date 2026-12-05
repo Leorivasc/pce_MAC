@@ -170,6 +170,7 @@ test("the interface is in English, titled pce_MAC, with the RAM list in the top 
     ram: Array.from(document.querySelectorAll('#ramSelect option')).map(function (o) { return o.value + '=' + o.textContent; }),
     ramValue: document.getElementById('ramSelect').value,
     inTopBar: !!document.querySelector('.topbar .controlsPrimary #ramSelect'),
+    credits: document.querySelector('.brandTooltip .tt-credits').textContent,
     text: document.body.innerText,
   })`);
   assert.equal(ui.title, "pce_MAC");
@@ -177,6 +178,7 @@ test("the interface is in English, titled pce_MAC, with the RAM list in the top 
   assert.deepEqual(ui.ram, ["1024=1 MB", "2048=2 MB", "2560=2.5 MB", "4096=4 MB"]);
   assert.equal(ui.ramValue, "4096");
   assert.equal(ui.inTopBar, true);
+  assert.equal(ui.credits, "Project supervision: Leonel Rivas. Programming: Claude (Anthropic), through Claude Code.");
   assert.ok(!/\b(Iniciar|Pausa|Reiniciar|Velocidad|Guardar|Montar|Memoria)\b/.test(ui.text), "unexpected non-English text");
   assert.ok(!/\b(Atari|TOS|EmuTOS|PCE_ST)\b/i.test(ui.text), "unexpected reference to the Atari ST");
   await page.close();

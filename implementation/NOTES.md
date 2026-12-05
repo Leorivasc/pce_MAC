@@ -24,7 +24,9 @@ names are all in English. Conversations about the project may be in any language
   its package and archive, the panel, the Work/Emulation layouts, save-back of the Mac's
   writes and ejects, the workspace, snapshots and their panel (finding 12; `LIBRARY.md`).
   **Step 2d** (2026-12-05): an HFS and MFS reader in `mac_image.js` and the panel's
-  contents view (finding 14). Step 2 is done. Next: step 3 (automation and MCP).
+  contents view (finding 14). Step 2 is done. **Step 3, automation** (2026-12-05):
+  `automation/headless.js` and `automation/mcp_server.js` on top of `PCE_MACApp`
+  (finding 15; `AUTOMATION.md`). Next: step 4.
 
 ## How the project started (2026-12-05)
 
@@ -58,9 +60,11 @@ WSL (see `README.md`).
 ```bash
 scripts/build-core.sh                         # ~25 s under WSL -> build/out/
 node tests/core/core.test.js                  # 31 tests, ~15 s (11 need roms/user/)
-node tests/core/mac_app.test.js               # 16 tests, ~5 s (3 need roms/user/)
+node tests/core/mac_app.test.js               # 18 tests, ~5 s (3 need roms/user/)
 for t in mac_config build_script serve keymap rom_library mac_image library_archive library_package disk_library snapshot_codec; do node tests/library/$t.test.js || break; done
 node tests/browser/browser.test.js            # 34 tests, ~2 min, Chrome (9 need roms/user/)
+node tests/automation/headless.test.js        # 15 tests, ~5 s (2 need roms/user/)
+node tests/automation/mcp.test.js             # MCP server over stdio
 node tests/core/core.test.js --only=Finder    # one test
 ```
 
@@ -266,6 +270,23 @@ now refused.
 - Not done: writing (adding files), the desktop database and Finder positions, the
   catalog thread records (not needed to list), HFS volumes larger than a floppy.
 
+### 15. Automation on top of the page's machine wrapper (2026-12-05)
+
+- pce_ST's `headless.js` drove the core directly and repeated the page's floppy and
+  snapshot code. Here the automation creates a `PCE_MACApp` (it already runs in Node) with
+  the real core, so floppies, the Mac's ejects and snapshots are the page's code. Two
+  functions were added to `mac_app.js` for it, with tests: `stepCycles(n, keepAudio)`
+  (time in cycles, the sound kept for `captureAudio`) and `key(name, down)` (a browser
+  code or a PCE name).
+- The rule of finding 13 holds here too: `ejectFloppy` and `mountFloppy` on a drive the Mac
+  has are refused (`drive_in_use`) unless `force: true`. The Mac's ejects are kept
+  (`getState().ejected`, `readFloppy { ejected: true }`).
+- No ROM in the repository: `boot` needs one (default `roms/user/macplus.rom`), and the
+  MCP server starts unbooted without one. The tests use a fake 128 KB ROM (finding 10), so
+  13 of the 15 automation tests and the MCP test run without the user's files.
+- `runUntilStable` is not a good way to wait for the start-up: the screen is black and still
+  for a while after power-on, and the "?" blinks. Run a number of frames instead.
+
 ### Building on a Windows drive
 
 Inherited from pce_ST (its finding 38). On one development machine (Windows 11, WSL 2, the
@@ -343,7 +364,9 @@ test), comes with a test, and is listed here. Prefer the glue when a change can 
 
 ## Next step
 
-Phase 2, step 3: automation and MCP (`PORTING.md`). Also open: PRAM is lost at
+Phase 2, step 4 (`PORTING.md`): remote sync (WebDAV), SCSI hard disks (core: attach and
+detach; a blank disk needs a partition map and a driver: try "HD SC Setup"), the on-screen
+keyboard, deployment. Also open: PRAM is lost at
 every power cycle (it lives in the module's file system), a real Mac keeps it with a
 battery; drive activity LEDs need IWM activity from the core.
 

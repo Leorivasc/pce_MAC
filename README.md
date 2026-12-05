@@ -9,7 +9,8 @@ and is changed for the Mac step by step.
 Mac Plus ROM (kept in the browser); with a System floppy (file picker) it boots to the
 Finder; keyboard, mouse (Pointer Lock), sound, turbo, a monochrome CRT filter and a RAM
 choice work; the floppy library (with a view of the files on HFS and MFS floppies) and
-snapshots too. Automation is the next step
+snapshots too, and a headless automation API with an MCP server (`AUTOMATION.md`). The
+next step is remote sync, SCSI hard disks and deployment
 (`implementation/PORTING.md`). Details in `implementation/NOTES.md`.
 
 **Project language: English.** Documentation, UI text, messages, code comments and
@@ -71,8 +72,10 @@ repository on a Windows drive, `scripts/build-core.sh` compiles in WSL's own dis
 
 ```bash
 node tests/core/core.test.js                                  # core in Node: 31 tests, ~15 s
-node tests/core/mac_app.test.js                               # machine wrapper in Node: 16 tests
+node tests/core/mac_app.test.js                               # machine wrapper in Node: 18 tests
 for t in mac_config build_script serve keymap rom_library mac_image library_archive library_package disk_library snapshot_codec; do node tests/library/$t.test.js || break; done
+node tests/automation/headless.test.js                        # automation API: 15 tests
+node tests/automation/mcp.test.js                             # MCP server
 node tests/browser/browser.test.js                            # the page in headless Chrome: 34 tests
 ```
 
@@ -122,6 +125,7 @@ build/               Build output (not versioned)
 - `implementation/CORE_API.md`: the core's functions (`pce_mac_*`).
 - `implementation/WEB.md`: the page (architecture, API, tests).
 - `implementation/LIBRARY.md`: the floppy library and snapshots.
+- `AUTOMATION.md`: the headless automation API and the MCP server.
 - `implementation/PORTING.md`: how the pce_ST shell is brought over and changed for the Mac.
 - `implementation/REQUIREMENTS.md`: goal, scope, risks and open questions.
 - `NOTICE.md` and `COPYING`: license and attributions.

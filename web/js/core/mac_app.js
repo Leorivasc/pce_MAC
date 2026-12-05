@@ -402,6 +402,16 @@
       // code: KeyboardEvent.code; codes with no Mac key are ignored.
       onKeyDown: function (code) { sendKey(code, true); },
       onKeyUp: function (code) { sendKey(code, false); },
+      // For automation: a key by its KeyboardEvent.code ("KeyA") or its PCE name ("AltLeft",
+      // "a"). Returns the PCE name used, or null if no such key exists (nothing is sent).
+      key: function (name, down) {
+        const core = requireCore();
+        const pceName = root.PCE_MACKeymap.pceKeyName(name) || String(name || "");
+        const k = pceName ? keyCode(pceName) : 0;
+        if (!k) return null;
+        core._pce_mac_key(down ? 1 : 2, k);
+        return pceName;
+      },
       // Relative mouse motion; the Mac has one button (bit 0).
       mouse: function (dx, dy, buttons) { if (M) M._pce_mac_mouse(dx | 0, dy | 0, (buttons | 0) & 1); },
 
@@ -515,6 +525,33 @@
         followMacEjects();
         drawIfNew();
         return true;
+      },
+      // Advances at least n clock cycles while paused (7 833 600 per second), in short calls
+      // to the core. With keepAudio the sound made meanwhile is returned (Int16Array, 22 255
+      // Hz); otherwise it is dropped. Returns { audio } or throws if the machine stopped.
+      stepCycles: function (n, keepAudio) {
+        const core = requireCore();
+        if (running) throw new Error("Pause the machine before stepping");
+        const chunks = [];
+        let left = Math.max(0, Math.floor(n));
+        while (left > 0) {
+          const step = Math.min(left, 1600000);
+          const before = core._pce_mac_clock_count();
+          if (core._pce_mac_step_cycles(step) !== 0) throw new Error("The machine stopped");
+          if (keepAudio) {
+            const count = core._pce_mac_audio_count();
+            chunks.push(Int16Array.from(new Int16Array(core.HEAPU8.buffer, core._pce_mac_audio_buf(), count)));
+          }
+          core._pce_mac_audio_clear();
+          left -= core._pce_mac_clock_count() - before;
+        }
+        followMacEjects();
+        drawIfNew();
+        if (!keepAudio) return { audio: null };
+        const audio = new Int16Array(chunks.reduce(function (s, c) { return s + c.length; }, 0));
+        let at = 0;
+        chunks.forEach(function (c) { audio.set(c, at); at += c.length; });
+        return { audio: audio };
       },
       getStateHash: function () { return M ? M.UTF8ToString(M._pce_mac_state_hash()) : null; },
       captureScreenshot: function () {

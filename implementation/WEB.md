@@ -62,7 +62,7 @@ floppy by itself.
 | `saveSnapshot()` / `loadSnapshot(snap)` | The whole machine (the module's memory) and the floppies in the drives (`LIBRARY.md`). |
 | `mountFloppy(drive, bytes, name)` | Drive 0 (internal) or 1 (external). A floppy already in the drive is taken out first. `{ok, rc}`; rc 3 = PCE cannot use the image. |
 | `unmountFloppy(drive)` / `flushFloppy(drive)` | Take out (returns the last bytes) / save the Mac's changes and return `{name, bytes}`. |
-| `readMemory` / `writeMemory` / `getRegisters` / `stepFrames(n)` / `getStateHash` / `captureScreenshot` / `getCounters` | Debugging and automation. `stepFrames` only while paused. |
+| `readMemory` / `writeMemory` / `getRegisters` / `stepFrames(n)` / `stepCycles(n, keepAudio)` / `key(name, down)` / `getStateHash` / `captureScreenshot` / `getCounters` | Debugging and automation (`AUTOMATION.md`). Stepping only while paused; `key` takes a browser code or a PCE name. |
 | `getState()` | `{ready, running, turbo, audioEnabled, crtEnabled, romLoaded, config, video, backend, floppies}`. |
 
 **The Mac ejects floppies by itself.** After every tick (and every `stepFrames`) the app

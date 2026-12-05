@@ -42,8 +42,10 @@ a Windows drive the build works in `~/.cache/pce_mac_build/` and copies the core
 | Suite | Command | Time |
 |---|---|---|
 | Core in Node (31 tests) | `node tests/core/core.test.js` | ~15 s |
-| Machine wrapper in Node (16 tests) | `node tests/core/mac_app.test.js` | ~5 s |
+| Machine wrapper in Node (18 tests) | `node tests/core/mac_app.test.js` | ~5 s |
 | Library (10 files) | `for t in mac_config build_script serve keymap rom_library mac_image library_archive library_package disk_library snapshot_codec; do node tests/library/$t.test.js \|\| exit 1; done` | seconds |
+| Automation API (15 tests) | `node tests/automation/headless.test.js` | ~5 s |
+| MCP server | `node tests/automation/mcp.test.js` | ~3 s |
 | Page in real Chrome (34 tests) | `node tests/browser/browser.test.js` | ~2 min |
 
 - **One test:** `--only=<part of its name>`, for example
@@ -54,7 +56,7 @@ a Windows drive the build works in `~/.cache/pce_mac_build/` and copies the core
   your summary.
 - Browser tests need Chrome or Chromium (`CHROME=/path/to/browser` if it is not on the
   `PATH`).
-- New suites (automation) are added to this table as the port brings them in.
+- New suites are added to this table as the port brings them in.
 
 If these commands don't work or tests are missing, tell me instead of guessing.
 

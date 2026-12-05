@@ -112,6 +112,28 @@ test("stepFrames advances the machine while paused and is refused while it runs"
   app.dispose();
 });
 
+test("stepCycles advances at least the cycles asked (within one instruction), and keeps the audio when asked", async function () {
+  const app = await createApp();
+  const c0 = (await app.getCounters()).clock;
+  assert.deepEqual(app.stepCycles(H.CLOCK), { audio: null });
+  const c1 = (await app.getCounters()).clock;
+  assert.ok(c1 - c0 >= H.CLOCK && c1 - c0 < H.CLOCK + 200, "advanced " + (c1 - c0));
+  const kept = app.stepCycles(H.CLOCK / 2, true);
+  const c2 = (await app.getCounters()).clock;
+  assert.equal(kept.audio.length, Math.floor(c2 * 22255 / H.CLOCK) - Math.floor(c1 * 22255 / H.CLOCK));
+  app.start();
+  assert.throws(function () { app.stepCycles(100); }, /Pause the machine/);
+  app.dispose();
+});
+
+test("key takes a browser code or a PCE name and says which PCE key it pressed; unknown keys send nothing", async function () {
+  const app = await createApp();
+  assert.deepEqual([app.key("KeyA", true), app.key("KeyA", false)], ["a", "a"]);
+  assert.deepEqual([app.key("MetaLeft", true), app.key("AltLeft", false)], ["AltLeft", "AltLeft"]);
+  assert.deepEqual([app.key("Escape", true), app.key("NoSuchKey", true), app.key("", true)], [null, null, null]);
+  app.dispose();
+});
+
 test("a floppy goes into a drive; flush returns a copy of its bytes", async function () {
   const app = await createApp();
   const result = app.mountFloppy(1, blankFloppy(), "Blank.image");

@@ -82,8 +82,8 @@ Action: **Copy** (rename only), **Adapt** (keep the structure, change for the Ma
 
 | File | Action | Notes | Done |
 |---|---|---|---|
-| `automation/headless.js`, `automation/mcp_server.js`, `AUTOMATION.md` | Adapt | Same API shape; Mac screen, keys and media. | |
-| `tests/automation/*` | Adapt | Need the ROM for most tests. | |
+| `automation/headless.js`, `automation/mcp_server.js`, `AUTOMATION.md` | Adapt | Same API shape; Mac screen, keys and media. | Yes: built on `PCE_MACApp` (not on the core directly); no joystick, hard disks or FAT12 building; HFS/MFS listing; the Mac's ejects (`AUTOMATION.md`) |
+| `tests/automation/*` | Adapt | Need the ROM for most tests. | Yes: a fake ROM makes most tests run without the user's files |
 
 ### Remote sync and hard disks (phase 2, step 4)
 

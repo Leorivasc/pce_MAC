@@ -1,0 +1,19 @@
+# pce_MAC: Apache settings for the static site (needs mod_mime, mod_deflate, mod_headers;
+# the server must allow "AllowOverride FileInfo Options" for this folder, or copy this into
+# the vhost).
+
+AddType application/wasm .wasm
+AddType text/javascript .js
+
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css text/javascript application/wasm application/json image/svg+xml
+</IfModule>
+
+# Files are not fingerprinted: the browser revalidates them every time (cheap 304s), so
+# an update is picked up on the next reload. The WASM core must always match the
+# JavaScript next to it: the page refuses a core of another interface version.
+<IfModule mod_headers.c>
+  Header set Cache-Control "no-cache"
+</IfModule>
+
+Options -Indexes

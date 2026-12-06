@@ -11,7 +11,8 @@ Finder; keyboard, mouse (Pointer Lock), sound, turbo, a monochrome CRT filter an
 choice work; the floppy library (with a view of the files on HFS and MFS floppies) and
 snapshots too, remote sync (WebDAV), SCSI hard disks (SCSI ID 6 and 5, with their own
 library), an on-screen Mac Plus keyboard, and a headless automation API with an MCP server
-(`AUTOMATION.md`). The next step is deployment (`implementation/PORTING.md`). Details in `implementation/NOTES.md`.
+(`AUTOMATION.md`). The site is published to GitHub Pages from the `web_publish` branch
+(`DEPLOY.md`). Details in `implementation/NOTES.md`.
 
 **Project language: English.** Documentation, UI text, messages, code comments and
 test names are all in English. (Conversations about the project may happen in any
@@ -111,6 +112,9 @@ scripts/
   build-core.sh      Builds PCE's Mac Plus objects + mac_glue.c -> build/out/
   build_dirs.sh      Where build-core.sh works (WSL's disk for a Windows drive)
   serve.js           Development server
+  make-dist.sh       Assembles the static site in dist/ (no ROM; see DEPLOY.md)
+  dist.htaccess      Apache settings copied into dist/
+.github/workflows/   publish-web.yml: build, test and publish web_publish to GitHub Pages
 tests/
   core/              Core and machine-wrapper tests in Node, and their harness
   library/           Tests of the JS modules, the server and the build script
@@ -119,7 +123,7 @@ roms/user/           Your ROM and System disk (ignored by git)
 third_party/pce/     PCE's source (copy of pce_ST's vendored PCE.js fork)
 reference/pce_ST/    Read-only copy of pce_ST's source, the origin of the port
 implementation/      Notes, core API, porting plan, requirements
-build/               Build output (not versioned)
+build/, dist/        Build output and the site (not versioned)
 ```
 
 ## Documentation
@@ -130,6 +134,7 @@ build/               Build output (not versioned)
 - `implementation/WEB.md`: the page (architecture, API, tests).
 - `implementation/LIBRARY.md`: the floppy library and snapshots.
 - `AUTOMATION.md`: the headless automation API and the MCP server.
+- `DEPLOY.md`: publishing the site (own Apache server, GitHub Pages, remote sync and CORS).
 - `implementation/PORTING.md`: how the pce_ST shell is brought over and changed for the Mac.
 - `implementation/REQUIREMENTS.md`: goal, scope, risks and open questions.
 - `NOTICE.md` and `COPYING`: license and attributions.

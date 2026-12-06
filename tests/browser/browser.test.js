@@ -964,6 +964,51 @@ test("on-screen keys reach the Finder: command then A, command then O open two w
   await page.close();
 }, "disk");
 
+// ---- the published site ----
+
+test("the site from make-dist.sh works under a subpath, as on GitHub Pages: redirect, core, a running machine", async function () {
+  const os = require("node:os");
+  const http = require("node:http");
+  const { spawnSync } = require("node:child_process");
+  const dist = fs.mkdtempSync(path.join(os.tmpdir(), "pce-mac-site-"));
+  const made = spawnSync("bash", [path.join(__dirname, "..", "..", "scripts", "make-dist.sh")],
+    { env: Object.assign({}, process.env, { PCE_MAC_DIST_DIR: dist }), encoding: "utf8" });
+  assert.equal(made.status, 0, made.stderr);
+  // A plain static server, like Pages: the site under /pce_MAC/, no special headers.
+  const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".png": "image/png",
+    ".woff2": "font/woff2", ".glsl": "text/plain", ".svg": "image/svg+xml" };
+  const requested = [];
+  const server = http.createServer(function (req, res) {
+    const url = decodeURIComponent(req.url.split("?")[0]);
+    requested.push(url);
+    if (url.indexOf("/pce_MAC/") !== 0) { res.writeHead(404); res.end(); return; }
+    let file = path.join(dist, url.slice("/pce_MAC/".length));
+    if (file.endsWith(path.sep) || url === "/pce_MAC/") file = path.join(file, "index.html");
+    if (!file.startsWith(dist) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { "Content-Type": types[path.extname(file)] || "application/octet-stream" });
+    res.end(fs.readFileSync(file));
+  });
+  await new Promise(function (r) { server.listen(0, "127.0.0.1", r); });
+  const page = await chrome.openPage("http://127.0.0.1:" + server.address().port + "/pce_MAC/");
+  openPages.add(page);
+  try {
+    await page.waitFor("location.pathname === '/pce_MAC/web/index.html' && window.PCE_MAC_APP && document.readyState === 'complete'", 20000, "redirected to the page");
+    await page.waitFor("PCE_MAC_APP.ready.then(function () { return true; })", 30000, "worker ready");
+    await page.evaluate(PAGE_HELPERS);
+    await loadRom(page, FAKE_ROM);
+    await page.sleep(500);
+    assert.ok(await page.evaluate("PCE_MAC_APP.getCounters().then(function(c){ return c.clock > 0; })"), "the machine runs");
+    assert.deepEqual(requested.filter(function (u) { return u.indexOf("/pce_MAC/") !== 0 && u !== "/favicon.ico"; }), [], "nothing outside the subpath");
+    assert.ok(requested.indexOf("/pce_MAC/build/out/pce_mac_core.wasm") >= 0, "the core came from the site");
+    await noPageErrors(page);
+  } finally {
+    openPages.delete(page);
+    await page.close();
+    server.close();
+    fs.rmSync(dist, { recursive: true, force: true });
+  }
+});
+
 // ---- SCSI hard disks ----
 
 const HD_LIST = "PCE_MAC_HD_LIBRARY.list().then(function(l){return l.map(function(d){return d.name;});})";

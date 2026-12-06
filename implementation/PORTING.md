@@ -49,8 +49,8 @@ Action: **Copy** (rename only), **Adapt** (keep the structure, change for the Ma
 | `core/st_config.js` | Replace | `core/mac_config.js` (phase 1); `scsi: true` adds the SCSI controller (finding 17). | Yes |
 | `scripts/build-core.sh`, `build_dirs.sh` | Adapt | Done in phase 1. | Yes |
 | `scripts/serve.js` | Copy | Static server, no dependencies. With the first page. | Yes (never serves `roms/`; `tests/library/serve.test.js`) |
-| `scripts/make-dist.sh`, `dist.htaccess` | Adapt | With deployment. | |
-| `.github/workflows/publish-web.yml` | Adapt | The workflow cannot run tests that need the ROM; they will print `NOT RUN`. | |
+| `scripts/make-dist.sh`, `dist.htaccess` | Adapt | With deployment. | Yes: no ROM (it stops if `dist/` would hold a ROM or a disk image), `PCE_MAC_DIST_DIR`; `tests/library/make_dist.test.js` and a browser test of the site under a subpath |
+| `.github/workflows/publish-web.yml` | Adapt | The workflow cannot run tests that need the ROM; they will print `NOT RUN`. | Yes: the same steps with this project's suites (also the machine wrapper); checked by a local run in a copy without `roms/user/` |
 
 ### Page and run loop (phase 2, step 1)
 
@@ -105,7 +105,7 @@ Action: **Copy** (rename only), **Adapt** (keep the structure, change for the Ma
 |---|---|---|
 | `implementation/WEB.md` | Adapt | Becomes this project's `implementation/WEB.md` with the first page. Its "Known traps when writing tests" apply as they are. |
 | `implementation/LIBRARY.md` | Adapt | With the library. |
-| `DEPLOY.md` | Adapt | With deployment. |
+| `DEPLOY.md` | Adapt | With deployment. Done (no ROM in the site; the folder `pce_MAC/`). |
 | `implementation/NOTES.md` (pce_ST) | Read | Many findings apply to the shell (test isolation, painting decoupled from emulation, the hidden-library click bug, drag-and-drop traps). Read the ones for each piece before porting it. |
 | `implementation/jsA8E_integration.md` | Read | Background on the shell's design. |
 

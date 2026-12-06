@@ -31,7 +31,9 @@ names are all in English. Conversations about the project may be in any language
   `pce_mac_hd_*` (interface version 3), `mac_hd_image.js` (partition map, HFS
   partitions), the hard-disk library and panel (SCSI ID 6 and 5, the activity lights, the
   server by hand), the automation's hard-disk actions. **The on-screen keyboard is done**
-  (2026-12-05, finding 18). Next: deployment.
+  (2026-12-05, finding 18). **Deployment is ready** (2026-12-05, finding 19): `make-dist.sh`,
+  the GitHub Pages workflow on `web_publish`, `DEPLOY.md`; the first run on GitHub is not
+  verified yet. With it, phase 2 is complete.
 - **After phase 2:** other Mac models, chosen by the ROM (`REQUIREMENTS.md`, decision 7).
 - The HFS/MFS reader read and verified 16 real floppies of the user (10 MFS: the 128K
   bundle and System 3.2 installation disks; 6 HFS: System Tools, Excel, Word) without an
@@ -368,6 +370,31 @@ now refused.
   so the tests wait for the layout before they click; without a ROM the ROM notice covers
   the page and takes the clicks.
 
+### 19. Publishing to GitHub Pages (2026-12-05)
+
+- **Decision (user):** the same as pce_ST: GitHub Actions builds the `web_publish` branch
+  and publishes it to Pages (the repository's Pages settings are ready). `dist/` and
+  `build/` stay out of git.
+- `scripts/make-dist.sh` copies `web/`, the core, `core/mac_config.js`, `COPYING`,
+  `NOTICE.md`, a redirect and `.htaccess`. **No ROM** (pce_ST shipped EmuTOS; there is no
+  free Mac ROM). As a safety net it stops, and removes the partial `dist/`, if a file
+  there looks like a ROM or a disk image. `PCE_MAC_DIST_DIR` gives another output folder
+  (tests).
+- The workflow runs the core, machine wrapper, library, automation and MCP suites. On
+  GitHub there are no Apple files, so 14 core, 4 wrapper, 3 automation and 3 library tests
+  print NOT RUN. Checked here by running the same steps in a copy of the project without
+  `roms/user/` (the core built beforehand): all pass, `dist/` is 1.5 MB.
+- The workflow calls the scripts with `bash`, so it does not depend on the executable
+  bit (files made on a Windows drive may not have it in git).
+- A browser test serves `dist/` under `/pce_MAC/` (as on Pages) with a plain static
+  server: the redirect, the core and a running machine (fake ROM), and no request outside
+  the subpath. It fails if the redirect is made absolute.
+- COOP/COEP: `serve.js` sends them, Pages cannot; nothing uses them yet (no
+  SharedArrayBuffer), and the subpath test runs without them.
+- **Not verified:** the first run on GitHub (emsdk download, the Pages deployment, the
+  environment's branch rule; `DEPLOY.md` section 5 lists the one-time settings), and the
+  site from `github.io` with remote sync (needs option B CORS headers on the Nextcloud).
+
 ### Building on a Windows drive
 
 Inherited from pce_ST (its finding 38). On one development machine (Windows 11, WSL 2, the
@@ -448,8 +475,8 @@ test), comes with a test, and is listed here. Prefer the glue when a change can 
 
 ## Next step
 
-Phase 2, step 4 (`PORTING.md`): deployment (remote sync, SCSI hard disks and the on-screen
-keyboard are done). Also open: PRAM is lost at
+Phase 2 is complete once the first publication on GitHub works (finding 19). Then, after
+phase 2: other Mac models chosen by the ROM (`REQUIREMENTS.md`, decision 7). Also open: PRAM is lost at
 every power cycle (it lives in the module's file system), a real Mac keeps it with a
 battery; drive activity LEDs need IWM activity from the core.
 

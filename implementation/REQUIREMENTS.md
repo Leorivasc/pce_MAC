@@ -73,6 +73,19 @@ These were the open questions of phase 1.
    user has the 128K bundle's MFS floppies to test with). The SE and the Classic use ADB
    for the keyboard and mouse and need their own tests with their ROM and System.
 
+   **Not pursued (user, 2026-12-06).** The Plus stays the project's only machine. Reasons:
+   - The Plus already runs the software of the 128K and 512K (their MFS floppies boot on
+     it) and System 3 to 7.5.5.
+   - The SE and the Classic have the same CPU, the same 4 MB maximum and the same 512 x 342
+     monochrome screen. PCE has no 1.44 MB floppies (no SWIM MFM). What they would add is
+     the ADB keyboard (Esc, Control) and, on the Classic, System 6 in ROM.
+   - What they would cost: in PCE the model is one configuration line and the glue needs
+     no change (keys and mouse go through PCE's terminal to the Plus keyboard or to ADB).
+     But the ROM library (256 and 512 KB ROMs), a keymap per model, a second on-screen
+     keyboard (ADB) and tests with each model's ROM and System would be needed.
+   - Color Macs (Mac II, Color Classic) are not in PCE at all. Color would need another
+     core (for example Basilisk II): a separate project, as pce_MAC is from pce_ST.
+
 ## Open questions
 
 - **SCSI hard disks (phase 2, step 4):** test material found (2026-12-05), see

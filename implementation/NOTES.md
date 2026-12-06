@@ -32,9 +32,10 @@ names are all in English. Conversations about the project may be in any language
   partitions), the hard-disk library and panel (SCSI ID 6 and 5, the activity lights, the
   server by hand), the automation's hard-disk actions. **The on-screen keyboard is done**
   (2026-12-05, finding 18). **Deployment is ready** (2026-12-05, finding 19): `make-dist.sh`,
-  the GitHub Pages workflow on `web_publish`, `DEPLOY.md`; the first run on GitHub is not
-  verified yet. With it, phase 2 is complete.
-- **After phase 2:** other Mac models, chosen by the ROM (`REQUIREMENTS.md`, decision 7).
+  the GitHub Pages workflow on `web_publish`, `DEPLOY.md`; the first run on GitHub
+  (2026-12-06) built, tested and published the site. **Phase 2 is complete.**
+- **After phase 2:** other Mac models were evaluated and are not pursued: the Plus stays
+  the only machine (`REQUIREMENTS.md`, decision 7, 2026-12-06).
 - The HFS/MFS reader read and verified 16 real floppies of the user (10 MFS: the 128K
   bundle and System 3.2 installation disks; 6 HFS: System Tools, Excel, Word) without an
   error (2026-12-05; none of them is in the repository).
@@ -391,9 +392,13 @@ now refused.
   the subpath. It fails if the redirect is made absolute.
 - COOP/COEP: `serve.js` sends them, Pages cannot; nothing uses them yet (no
   SharedArrayBuffer), and the subpath test runs without them.
-- **Not verified:** the first run on GitHub (emsdk download, the Pages deployment, the
-  environment's branch rule; `DEPLOY.md` section 5 lists the one-time settings), and the
-  site from `github.io` with remote sync (needs option B CORS headers on the Nextcloud).
+- **Verified on GitHub (2026-12-06):** the first run (push of `4140bf2` to `web_publish`)
+  passed every step in about one minute (core build 19 s) and deployed. The site
+  (`https://leorivasc.github.io/pce_MAC/`) serves the core as `application/wasm`, byte for
+  byte the same `pce_mac_core.wasm` as the local build, and `roms/user/` answers 404. The
+  user runs the emulator from it.
+- **Not verified:** the site from `github.io` with remote sync (needs option B CORS
+  headers on the Nextcloud).
 
 ### Building on a Windows drive
 
@@ -475,8 +480,8 @@ test), comes with a test, and is listed here. Prefer the glue when a change can 
 
 ## Next step
 
-Phase 2 is complete once the first publication on GitHub works (finding 19). Then, after
-phase 2: other Mac models chosen by the ROM (`REQUIREMENTS.md`, decision 7). Also open: PRAM is lost at
+Phase 2 is complete (finding 19). Other Mac models are not pursued (`REQUIREMENTS.md`,
+decision 7). Open items: remote sync from `github.io` (CORS on the Nextcloud); PRAM is lost at
 every power cycle (it lives in the module's file system), a real Mac keeps it with a
 battery; drive activity LEDs need IWM activity from the core.
 

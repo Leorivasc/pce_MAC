@@ -400,6 +400,24 @@ now refused.
 - **Not verified:** the site from `github.io` with remote sync (needs option B CORS
   headers on the Nextcloud).
 
+### 20. System 7 and raw HFS images (2026-12-06; no project code)
+
+- The Plus runs System 7.0 to 7.5.5. **Verified with System 7.1 on 800K floppies**
+  (DiskCopy 4.2, 9 disks): "Disk Tools" boots to the Finder in Node, and the user
+  installed System 7.1 from the "Install" disks onto a new SCSI disk in the page, with no
+  problems.
+- Most System 7 sets found on the Internet are 1.44 MB floppies. PCE has no SWIM MFM, so
+  these cannot go in the floppy drive.
+- Mini vMac `.dsk` files are raw HFS volumes, with no partition map and no driver.
+  Experiment: a volume put behind the partition map and the driver of a disk initialized
+  by HD SC Setup mounts and boots from SCSI ID 6. PCE's own "sony" driver (`pcex.rom`)
+  also reads them, but it replaces the IWM, so it was not kept. Two Mini vMac System 7.5
+  images stop at "Please insert the disk: ^0" by both paths; System 7.1 from real
+  floppies does not, so the cause is probably those images.
+- Possible later feature (not approved): convert a raw HFS volume into a SCSI disk with
+  the driver of a disk from the user's library (the driver is Apple's, so it never comes
+  from the project), and raise the 128 MB limit.
+
 ### Building on a Windows drive
 
 Inherited from pce_ST (its finding 38). On one development machine (Windows 11, WSL 2, the

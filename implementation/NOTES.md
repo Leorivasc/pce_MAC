@@ -419,6 +419,12 @@ now refused.
   also reads them, but it replaces the IWM, so it was not kept. Two Mini vMac System 7.5
   images stop at "Please insert the disk: ^0" by both paths; System 7.1 from real
   floppies does not, so the cause is probably those images.
+- **Applications (user, 2026-12-06):** Microsoft Word 5.1a (6 floppies) and Excel 4.0
+  (7 floppies) install from floppies onto the System 7.1 SCSI disk and run with no
+  problems. The Word floppies were Disk Copy 6 (NDIF) images: chunks raw or ADC
+  compressed, and the block map in the "bcem" resource of the resource fork. The page does
+  not read NDIF; a temporary script outside the project converted them to DiskCopy 4.2.
+  Reading NDIF in the page is a possible later feature (not approved).
 - Possible later feature (not approved): convert a raw HFS volume into a SCSI disk with
   the driver of a disk from the user's library (the driver is Apple's, so it never comes
   from the project), and raise the 128 MB limit.

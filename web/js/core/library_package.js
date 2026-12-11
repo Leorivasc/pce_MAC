@@ -354,6 +354,20 @@
     return String(folderId || "root") + "\n" + String(name || "").toUpperCase();
   }
 
+  /* True when `local` holds everything `remote` has: the same folder, the same name (not
+   * case sensitive), the same content and every content the remote entry went through.
+   * Both arguments are {name, folderId, sha256, revisions: [{sha256}]}. The remote merge
+   * (planImport with keepCopies) and the check before a publish (remote_library.js) use
+   * this one function: if they disagreed, a browser could refuse to publish for ever. */
+  function isRedundantCopy(local, remote) {
+    if (!local || !remote || local.sha256 !== remote.sha256) return false;
+    if ((local.folderId || "root") !== (remote.folderId || "root")) return false;
+    if (String(local.name || "").toUpperCase() !== String(remote.name || "").toUpperCase()) return false;
+    const have = new Set((local.revisions || []).map(function (revision) { return revision.sha256; }));
+    have.add(local.sha256);
+    return (remote.revisions || []).every(function (revision) { return have.has(revision.sha256); });
+  }
+
   function planImport(localRecords, importedPackage, localFolders, options) {
     if (!importedPackage || !importedPackage.manifest || !Array.isArray(importedPackage.entries)) {
       fail("import package is incomplete");
@@ -375,7 +389,10 @@
       const name = String(record.name || "");
       const hash = record.sha256 || sha256(record.bytes);
       if (id) localById.set(id, Object.assign({}, record, { sha256: hash }));
-      if (hash) localByHash.set(hash, Object.assign({}, record, { sha256: hash }));
+      if (hash) {
+        if (!localByHash.has(hash)) localByHash.set(hash, []);
+        localByHash.get(hash).push(Object.assign({}, record, { sha256: hash }));
+      }
       if (name) usedNames.add(importedNameKey(record.folderId, name));
     });
     const additions = [];
@@ -454,7 +471,8 @@
       const manifest = item.manifest;
       const hash = manifest.sha256;
       const sameId = localById.get(manifest.id) || null;
-      const sameHash = localByHash.get(hash) || null;
+      const sameHashList = localByHash.get(hash) || [];
+      let sameHash = sameHashList[0] || null;
       const targetFolderId = folderMap.get(manifest.folderId || "root") || "root";
       if (sameId && sameId.sha256 === hash) {
         resolvedIds.set(manifest.id, sameId.id);
@@ -482,9 +500,36 @@
         return;
       }
       if (sameHash) {
-        resolvedIds.set(manifest.id, sameHash.id);
-        summary.duplicates++;
-        return;
+        // Same content under another id. It is dropped as a duplicate, unless that would
+        // make the entry disappear (keepCopies, used by the remote library): a different
+        // name, folder or history is kept as its own entry.
+        let covering = null;
+        if (options && options.keepCopies && !sameId) {
+          const incoming = {
+            name: manifest.name,
+            folderId: targetFolderId,
+            sha256: hash,
+            revisions: (item.revisions || []).map(function (revision) { return { sha256: revision.manifest.sha256 }; }),
+          };
+          covering = sameHashList.find(function (record) {
+            return isRedundantCopy({
+              name: record.name,
+              folderId: record.folderId || "root",
+              sha256: hash,
+              revisions: (record.revisions || []).map(function (revision) {
+                return { sha256: revision.sha256 || sha256(revision.bytes) };
+              }),
+            }, incoming);
+          }) || null;
+          if (!covering) sameHash = null;
+        } else {
+          covering = sameHash;
+        }
+        if (sameHash) {
+          resolvedIds.set(manifest.id, covering.id);
+          summary.duplicates++;
+          return;
+        }
       }
 
       if (sameId) {
@@ -577,7 +622,8 @@
       summary.added++;
       summary.revisions += (item.revisions || []).length;
       localById.set(id, additions[additions.length - 1]);
-      localByHash.set(hash, additions[additions.length - 1]);
+      if (!localByHash.has(hash)) localByHash.set(hash, []);
+      localByHash.get(hash).push(additions[additions.length - 1]);
     });
 
     const mounts = [];
@@ -719,6 +765,7 @@
         validateManifest: validateManifest,
         makeManifest: makeManifest,
         planImport: planImport,
+        isRedundantCopy: isRedundantCopy,
         exportPackage: exportPackage,
         importPackage: importPackage,
       };

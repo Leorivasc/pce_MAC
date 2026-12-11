@@ -37,6 +37,34 @@
     return blobs;
   }
 
+  /* Blank: nothing was ever kept and nothing was deleted on purpose (no entries and no
+   * deletion records). Such an index is never trusted over a remote with data. */
+  function isBlankManifest(manifest) {
+    return !(manifest.library || []).length && !(manifest.tombstones || []).length;
+  }
+
+  function describeEntry(entry) {
+    return {
+      name: entry.name,
+      folderId: entry.folderId || "root",
+      sha256: entry.sha256,
+      revisions: (entry.revisions || []).map(function (revision) { return { sha256: revision.sha256 }; }),
+    };
+  }
+
+  /* The entries of the remote index that the new index would drop without a deletion
+   * record and without a redundant copy (layer 5 of REMOTE_LIBRARY_SAFETY.md). */
+  function lostEntries(remoteManifest, nextManifest, isRedundantCopy) {
+    const next = nextManifest.library || [];
+    const ids = new Set(next.map(function (entry) { return entry.id; }));
+    const deleted = new Set((nextManifest.tombstones || []).map(function (item) { return item.id; }));
+    return (remoteManifest.library || []).filter(function (entry) {
+      if (ids.has(entry.id) || deleted.has(entry.id)) return false;
+      const wanted = describeEntry(entry);
+      return !next.some(function (copy) { return isRedundantCopy(describeEntry(copy), wanted); });
+    });
+  }
+
   function blobsOfEntry(entry) {
     return blobsOf({ library: [entry] });
   }
@@ -284,12 +312,56 @@
         return archiveApi.write(entries);
       }).then(function (zip) {
         progress(opts, "import", 0, 1, "");
-        return library.importPackage(new Uint8Array(zip).buffer, {});
+        // keepCopies (set when a publish would lose entries): an entry that only looks like
+        // another one (same content, other name, folder or history) is kept, as the check
+        // before a publish needs it.
+        return library.importPackage(new Uint8Array(zip).buffer, { keepCopies: !!(opts && opts.keepCopies) });
       });
     }
 
-    /* Uploads blobs the remote does not have yet, then the manifest. */
-    function publish(manifest, knownRemote, precondition, opts, report) {
+    function parseRemote(bytes) {
+      let manifest;
+      try {
+        manifest = JSON.parse(new TextDecoder().decode(bytes));
+        packageApi.validateManifest(manifest);
+      } catch (err) {
+        throw remoteError("bad-manifest", "The remote library.json is not valid: " + (err && err.message ? err.message : err));
+      }
+      return manifest;
+    }
+
+    /* Before a publish replaces the index: reads the one on the server, refuses (resolves
+     * to {lost}) when the new index would drop entries without a deletion record, and
+     * keeps the old index (layer 3). Resolves to {conflict: true} when the server's index is
+     * not the one the precondition names, to {lost} or to {}. `known` is a download that
+     * has the expected ETag already. */
+    function guardPublish(manifest, precondition, known) {
+      if (!precondition.ifMatch) return Promise.resolve({});
+      const current = known && known.status === "ok" && known.etag === precondition.ifMatch
+        ? Promise.resolve(known)
+        : client.getFile(MANIFEST_FILE, "");
+      return current.then(function (remote) {
+        if (remote.status !== "ok" || remote.etag !== precondition.ifMatch) return { conflict: true };
+        const old = parseRemote(remote.bytes);
+        const lost = lostEntries(old, manifest, packageApi.isRedundantCopy);
+        if (lost.length) return { lost: lost };
+        // An index without entries is never copied over a backup.
+        if (!(old.library || []).length) return {};
+        return window.PCE_MACRemoteWorkspace.backupRemoteFile(client, MANIFEST_FILE, remote.bytes).then(function () { return {}; });
+      });
+    }
+
+    /* Uploads blobs the remote does not have yet, then the manifest. Resolves to true
+     * (published), false (another client published first) or {lost: [entries]}. */
+    function publish(manifest, knownRemote, precondition, opts, report, known) {
+      return guardPublish(manifest, precondition, known).then(function (guard) {
+        if (guard.conflict) return false;
+        if (guard.lost) return guard;
+        return upload(manifest, knownRemote, precondition, opts, report);
+      });
+    }
+
+    function upload(manifest, knownRemote, precondition, opts, report) {
       const blobs = blobsOf(manifest);
       const missing = [];
       blobs.forEach(function (blob, sha) {
@@ -332,15 +404,19 @@
     }
 
     function sync(syncOptions) {
-      const opts = syncOptions || {};
+      const opts = Object.assign({}, syncOptions);
       const report = { pulled: false, pushed: false, conflicts: 0, deleted: 0, downloaded: 0, uploaded: 0, summary: null };
+      const lostBefore = new Set();   // entries the server's index has and this browser lost
 
       function attempt(count) {
         if (count > MAX_ATTEMPTS) {
           return Promise.reject(remoteError("busy", "The remote library keeps changing; try again in a moment."));
         }
         return localManifest().then(function (local) {
-          return client.getFile(MANIFEST_FILE, state.lastEtag).then(function (remote) {
+          // A blank browser (cleared data, a new browser) never publishes over the remote:
+          // it downloads the remote index without asking "has it changed" and merges it.
+          const blank = isBlankManifest(local);
+          return client.getFile(MANIFEST_FILE, blank ? "" : state.lastEtag).then(function (remote) {
             const known = new Set(state.remoteBlobs);
             if (remote.status === "missing") {
               if (!(local.library || []).length) {
@@ -349,18 +425,12 @@
               }
               return publishOrRetry(local, known, { ifNoneMatch: "*" }, count);
             }
-            const remoteChanged = remote.status === "ok" && remote.etag !== state.lastEtag;
+            const remoteChanged = remote.status === "ok" && (blank || remote.etag !== state.lastEtag);
             if (!remoteChanged) {
               if (!isDirty(local)) return null;
               return publishOrRetry(local, known, { ifMatch: state.lastEtag }, count);
             }
-            let remoteManifest;
-            try {
-              remoteManifest = JSON.parse(new TextDecoder().decode(remote.bytes));
-              packageApi.validateManifest(remoteManifest);
-            } catch (err) {
-              throw remoteError("bad-manifest", "The remote library.json is not valid: " + (err && err.message ? err.message : err));
-            }
+            const remoteManifest = parseRemote(remote.bytes);
             blobsOf(remoteManifest).forEach(function (blob, sha) { known.add(sha); });
             return pull(remoteManifest, local, opts).then(function (pulled) {
               if (pulled === null) {
@@ -374,22 +444,39 @@
               report.downloaded = pulled.downloaded;
               report.summary = pulled;
               return localManifest().then(function (after) {
-                if (!isDirty(local) && !pulled.metaNewer) {
+                if (blank || (!isDirty(local) && !pulled.metaNewer)) {
                   state.lastEtag = remote.etag;
                   state.lastFingerprint = fingerprint(after);
                   state.remoteBlobs = Array.from(known);
                   persist();
                   return null;
                 }
-                return publishOrRetry(after, known, { ifMatch: remote.etag }, count);
+                return publishOrRetry(after, known, { ifMatch: remote.etag }, count, remote);
               });
             });
           });
         });
       }
 
-      function publishOrRetry(manifest, known, precondition, count) {
-        return publish(manifest, known, precondition, opts, report).then(function (ok) {
+      function publishOrRetry(manifest, known, precondition, count, downloaded) {
+        return publish(manifest, known, precondition, opts, report, downloaded).then(function (ok) {
+          if (ok && ok.lost) {
+            // Entries would leave the index with no deletion record. Download and merge the
+            // server's index, which brings them back; if one is still missing after that,
+            // stop and say which.
+            const again = ok.lost.filter(function (entry) { return lostBefore.has(entry.id); });
+            if (again.length) {
+              throw remoteError("lost-entries", "The remote library has " +
+                again.map(function (entry) { return "\"" + entry.name + "\""; }).join(", ") +
+                ", which this browser no longer has and did not delete. Nothing was published; " +
+                "check the library before you sync again.");
+            }
+            ok.lost.forEach(function (entry) { lostBefore.add(entry.id); });
+            opts.keepCopies = true; // the merge of the next attempt keeps look-alike entries
+            state.lastEtag = "";
+            state.remoteBlobs = Array.from(known);
+            return attempt(count + 1);
+          }
           if (ok) return null;
           // Another client published first: drop the stale ETag so the next
           // attempt downloads and merges the newer manifest.
@@ -418,12 +505,11 @@
       const report = { deleted: 0, young: 0 };
       return Promise.all([client.getFile(MANIFEST_FILE, ""), localManifest()]).then(function (both) {
         if (both[0].status !== "ok") return report;
-        let remoteManifest;
-        try {
-          remoteManifest = JSON.parse(new TextDecoder().decode(both[0].bytes));
-          packageApi.validateManifest(remoteManifest);
-        } catch (err) {
-          throw remoteError("bad-manifest", "The remote library.json is not valid: " + (err && err.message ? err.message : err));
+        const remoteManifest = parseRemote(both[0].bytes);
+        // A blank index may be a wipe: with it every blob looks unused.
+        if (isBlankManifest(remoteManifest)) {
+          report.blank = true;
+          return report;
         }
         const referenced = new Set(blobsOf(remoteManifest).keys());
         blobsOf(both[1]).forEach(function (blob, sha) { referenced.add(sha); });

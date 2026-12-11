@@ -34,6 +34,8 @@ names are all in English. Conversations about the project may be in any language
   (2026-12-05, finding 18). **Deployment is ready** (2026-12-05, finding 19): `make-dist.sh`,
   the GitHub Pages workflow on `web_publish`, `DEPLOY.md`; the first run on GitHub
   (2026-12-06) built, tested and published the site. **Phase 2 is complete.**
+- **Remote library safety** (2026-12-11, finding 21): five layers against a wiped
+  `library.json` or workspace package; `tests/library/remote_library_safety.test.js`.
 - **After phase 2:** other Mac models were evaluated and are not pursued: the Plus stays
   the only machine (`REQUIREMENTS.md`, decision 7, 2026-12-06).
 - The HFS/MFS reader read and verified 16 real floppies of the user (10 MFS: the 128K
@@ -73,7 +75,7 @@ WSL (see `README.md`).
 scripts/build-core.sh                         # ~25 s under WSL -> build/out/
 node tests/core/core.test.js                  # 31 tests, ~15 s (11 need roms/user/)
 node tests/core/mac_app.test.js               # 18 tests, ~5 s (3 need roms/user/)
-for t in mac_config build_script serve keymap rom_library mac_image library_archive library_package disk_library snapshot_codec remote_workspace remote_library remote_library_metadata remote_library_tombstones remote_library_blob_types; do node tests/library/$t.test.js || break; done
+for t in mac_config build_script serve keymap rom_library mac_image library_archive library_package disk_library snapshot_codec remote_workspace remote_library remote_library_metadata remote_library_tombstones remote_library_blob_types remote_library_safety; do node tests/library/$t.test.js || break; done
 node tests/browser/browser.test.js            # 35 tests, ~2 min, Chrome (9 need roms/user/)
 node tests/automation/headless.test.js        # 15 tests, ~5 s (2 need roms/user/)
 node tests/automation/mcp.test.js             # MCP server over stdio
@@ -417,6 +419,37 @@ now refused.
 - Possible later feature (not approved): convert a raw HFS volume into a SCSI disk with
   the driver of a disk from the user's library (the driver is Apple's, so it never comes
   from the project), and raise the 128 MB limit.
+
+### 21. The remote library could be wiped (2026-12-11)
+
+- **Bug (found in a sister project that has the same library code):** the library loads
+  from IndexedDB in the background, and `getManifest` did not wait for it. A browser that
+  synced before the load ended saw an empty library, which differs from the last sync, so
+  it published an empty `library.json` with a correct ETag. Cleared library data with the
+  sync settings kept (`localStorage`) does the same. The ETags do not help: the writer has
+  the right ETag and the wrong content. A test with a simulated IndexedDB reproduced it
+  here (the published index had no entries) before the fix.
+- **Fix, five layers** (`REMOTE_LIBRARY_SAFETY.md`): the library describes itself only
+  after it is loaded (and its floppies mounted again, for the workspace); a blank library
+  never publishes; the replaced index or package is copied to `.bak` files (the last one,
+  and the first one of each day) and nothing is published if the copy fails; cleanup does
+  nothing on a blank remote index; an entry cannot leave the index without a deletion
+  record or a redundant copy.
+- **Second bug found by the tests:** `planImport` dropped an incoming entry whose content
+  equals a local one under another id. With two floppies of the same content and other
+  names, the second browser lost one, and its next publish removed it from the index.
+  `keepCopies` keeps such entries. It is set only after the check before a publish has
+  found a loss, so the existing merge results stay as they were (`remote_library.test.js`
+  expects the same number of disks as before after a concurrent edit).
+- New: `library.whenLoaded()`, `library.isBlank()`, `PCE_MACLibraryPackage.isRedundantCopy`,
+  `PCE_MACRemoteWorkspace.backupRemoteFile`. The cleanup report has `blank: true`
+  when it did nothing for that reason, and the dialog says so.
+- **Cost:** a publish with `If-Match` now reads the old index first (a download when the
+  sync had only a 304) and writes up to two backup files. They are never cleaned up
+  (`REMOTE_LIBRARY_SAFETY.md`, section 6).
+- **Not verified:** a real browser's IndexedDB and a real Nextcloud (the tests use an
+  in-memory IndexedDB and the test WebDAV server); the `.bak` files with the Nextcloud
+  CORS settings (they use only GET, HEAD and PUT).
 
 ### Building on a Windows drive
 

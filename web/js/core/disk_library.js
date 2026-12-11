@@ -121,6 +121,12 @@
       let db = null;
       let ready = false;
       let mountsRestored = false;
+      // Remote synchronization must never describe a library that is not loaded
+      // (implementation/REMOTE_LIBRARY_SAFETY.md, layer 1).
+      let loadPromise = null;
+      let loadError = null;
+      let restoring = null;     // restoreMounts() while it runs
+      let mountError = null;    // a floppy of the workspace that could not be mounted again
       let libraryVersion = 1;
 
       function makeFolder(name, parentId, id) {
@@ -461,9 +467,20 @@
         return entry;
       }
 
+      function failLoad(err) {
+        if (!loadError) loadError = err instanceof Error ? err : new Error(String(err || "unknown error"));
+      }
+
+      // One shared promise: it settles when the library is loaded or when the load failed
+      // (a failure keeps the page usable; whenLoaded() reports it).
       function init() {
-        if (ready) return Promise.resolve();
+        if (!loadPromise) loadPromise = loadFromStorage();
+        return loadPromise;
+      }
+
+      function loadFromStorage() {
         if (!self.indexedDB) {
+          // No storage at all (in-memory mode): an empty library, not a failed load.
           ready = true;
           emitChange();
           return Promise.resolve();
@@ -473,6 +490,7 @@
           try {
             request = self.indexedDB.open(DB_NAME, DB_VERSION);
           } catch (err) {
+            failLoad(err);
             ready = true;
             console.error("Disk library IndexedDB init failed:", err);
             emitChange();
@@ -499,7 +517,8 @@
             let tx;
             try {
               tx = db.transaction([STORE_NAME, TRASH_STORE_NAME, FOLDER_STORE_NAME], "readonly");
-            } catch {
+            } catch (err) {
+              failLoad(err);
               ready = true;
               emitChange();
               resolve();
@@ -516,6 +535,17 @@
             let loadedFolders = false;
             function finishLibraryLoad() {
               if (!loadedEntries || !loadedTrash || !loadedFolders) return;
+              try {
+                hydrateLibrary();
+              } catch (err) {
+                failLoad(err);
+                console.error("Disk library load failed:", err);
+                ready = true;
+                emitChange();
+                resolve();
+              }
+            }
+            function hydrateLibrary() {
               for (let i = 0; i < rawEntries.length; i++) {
                 const entry = hydrateRecord(rawEntries[i]);
                 if (entry) entries.set(entry.id, entry);
@@ -543,7 +573,8 @@
               let metadataTx;
               try {
                 metadataTx = db.transaction(META_STORE_NAME, "readonly");
-              } catch {
+              } catch (err) {
+                failLoad(err);
                 ready = true;
                 emitChange();
                 resolve();
@@ -567,7 +598,11 @@
                 resolve();
                 persistFolder(folders.get(ROOT_FOLDER_ID)).catch(function () {});
               };
+              tombstoneRequest.onerror = function () {
+                failLoad(tombstoneRequest.error || new Error("tombstone read failed"));
+              };
               metadata.onerror = function () {
+                failLoad(metadata.error || new Error("metadata read failed"));
                 ready = true;
                 emitChange();
                 resolve();
@@ -588,7 +623,9 @@
               loadedTrash = true;
               finishLibraryLoad();
             };
-            function failLibraryLoad() {
+            function failLibraryLoad(event) {
+              const source = event && event.target;
+              failLoad((source && source.error) || new Error("library read failed"));
               ready = true;
               emitChange();
               resolve();
@@ -598,6 +635,7 @@
             getAllTrash.onerror = failLibraryLoad;
           };
           request.onerror = function () {
+            failLoad(request.error || new Error("open failed"));
             ready = true;
             console.error("Disk library IndexedDB init failed:", request.error);
             emitChange();
@@ -608,6 +646,47 @@
 
       function isReady() {
         return ready;
+      }
+
+      function libraryError(code, message) {
+        const error = new Error(message);
+        error.code = code;
+        return error;
+      }
+
+      // Resolves when the library is loaded; rejects when the load failed. While the
+      // library loads, "not read yet" and "empty" look the same, so everything that
+      // describes the library for the remote waits here.
+      function whenLoaded() {
+        return init().then(function () {
+          if (loadError) {
+            throw libraryError("disk_library_not_loaded",
+              "The disk library could not be loaded from this browser's storage (" +
+              (loadError.message || loadError) + "), so it is not synchronized. Reload the page.");
+          }
+        });
+      }
+
+      // The floppies of the last session are mounted again at startup; a package of the
+      // workspace made before that would leave them out.
+      function whenMountsRestored(workspace) {
+        return whenLoaded().then(function () {
+          return restoring ? restoring.catch(function () {}) : null;
+        }).then(function () {
+          if (workspace && mountError) {
+            throw libraryError("disk_library_mounts_not_restored",
+              "The floppy " + mountError.name + " could not be mounted again (" + mountError.message +
+              "), so the workspace is not synchronized. Insert or take out a floppy to continue.");
+          }
+        });
+      }
+
+      // True when nothing was ever kept in this library and nothing was deleted on purpose:
+      // no entries and no deletion records. Such a browser must not publish over a remote.
+      function isBlank() {
+        return whenLoaded().then(function () {
+          return entries.size === 0 && getTombstones().length === 0;
+        });
       }
 
       function isRestored() {
@@ -1151,6 +1230,7 @@
           );
         }).then(function (result) {
           const info = result || {};
+          mountError = null;
           entry.slot = targetSlot;
           entry.imageIndex = info.imageIndex === undefined ? -1 : info.imageIndex | 0;
           return persistRecord(entry).then(function () {
@@ -1169,6 +1249,7 @@
           if (unmountDisk) return unmountDisk(slot);
           return undefined;
         }).then(function () {
+          mountError = null;
           entry.slot = -1;
           entry.imageIndex = -1;
           return persistRecord(entry);
@@ -1464,6 +1545,11 @@
       }
 
       function exportPackage(options) {
+        const workspace = !!(options && options.workspaceOnly);
+        return whenMountsRestored(workspace).then(function () { return buildPackage(options); });
+      }
+
+      function buildPackage(options) {
         const packageApi = getPackageApi();
         if (!packageApi) return Promise.reject(new Error("PCE_MAC library package support is unavailable"));
         const config = options && typeof options === "object" ? options : {};
@@ -1613,6 +1699,10 @@
       // Library manifest without bytes, mounts or trash, used by remote
       // synchronization to compare against the remote `library.json`.
       function getManifest() {
+        return whenLoaded().then(buildManifest);
+      }
+
+      function buildManifest() {
         const packageApi = getPackageApi();
         if (!packageApi) return Promise.reject(new Error("PCE_MAC library package support is unavailable"));
         let pending = Promise.resolve();
@@ -1912,25 +2002,35 @@
       }
 
       function restoreMounts() {
-        let pending = Promise.resolve();
-        entries.forEach(function (entry) {
-          if (entry.slot >= 0) {
-            const requestedSlot = entry.slot | 0;
-            pending = pending.then(function () {
-              entry.slot = -1;
-              entry.imageIndex = -1;
-              return mountFile(entry.id, requestedSlot);
-            });
-          }
-        });
-        return pending.then(function () {
+        mountError = null;
+        const work = init().then(function () {
+          let pending = Promise.resolve();
+          entries.forEach(function (entry) {
+            if (entry.slot >= 0) {
+              const requestedSlot = entry.slot | 0;
+              pending = pending.then(function () {
+                entry.slot = -1;
+                entry.imageIndex = -1;
+                return mountFile(entry.id, requestedSlot).catch(function (err) {
+                  mountError = { name: entry.name, message: err && err.message ? err.message : String(err) };
+                  throw err;
+                });
+              });
+            }
+          });
+          return pending;
+        }).then(function () {
           mountsRestored = true;
           emitChange();
         });
+        restoring = work;
+        return work;
       }
 
       return {
         init: init,
+        whenLoaded: whenLoaded,
+        isBlank: isBlank,
         isReady: isReady,
         isRestored: isRestored,
         getFolder: getFolder,

@@ -350,6 +350,37 @@
     });
   }
 
+  /* Names of the two backups of a remote file: `library.json` -> `library.bak.json` (the
+   * file that the last publish replaced) and `library.<day>.bak.json` (the one that the
+   * first publish of that day replaced). `day` is YYYY-MM-DD (UTC). */
+  function backupNames(name, now) {
+    const dot = name.lastIndexOf(".");
+    const base = dot > 0 ? name.substring(0, dot) : name;
+    const extension = dot > 0 ? name.substring(dot) : "";
+    const day = new Date(now === undefined ? Date.now() : now).toISOString().substring(0, 10);
+    return { last: base + ".bak" + extension, daily: base + "." + day + ".bak" + extension };
+  }
+
+  /* Copies the bytes of the remote file that a publish is about to replace. If a copy
+   * cannot be written the promise rejects, and the caller must not publish. */
+  function backupRemoteFile(client, name, bytes) {
+    const names = backupNames(name);
+    return client.putFile(names.last, bytes, null, { skipEtag: true }).then(function (result) {
+      if (result.status !== "ok") {
+        throw new RemoteError("backup", "The backup " + names.last + " could not be written; nothing was published.");
+      }
+      return client.exists(names.daily);
+    }).then(function (present) {
+      if (present) return null;
+      return client.putFile(names.daily, bytes, { ifNoneMatch: "*" }, { skipEtag: true }).then(function (result) {
+        // 412: another browser wrote the day's copy in the meantime, which is as good.
+        if (result.status === "conflict" && result.httpStatus !== 412) {
+          throw new RemoteError("backup", "The backup " + names.daily + " could not be written; nothing was published.");
+        }
+      });
+    });
+  }
+
   /* Synchronization coordinator. `state` is the persisted per-connection
    * record {repoId, lastEtag, lastFingerprint}; `save(state)` persists it. */
   function createSync(options) {
@@ -395,36 +426,45 @@
             "The remote workspace keeps changing; try again in a moment."));
         }
         return exportLocal().then(function (local) {
-          return client.getFile(WORKSPACE_FILE, state.lastEtag).then(function (remote) {
-            if (remote.status === "missing") {
-              if (!local.entries) {
-                report.empty = true;
-                return null;
-              }
-              return publish(local, { ifNoneMatch: "*" }, count);
-            }
-            const remoteChanged = remote.status === "ok" && remote.etag !== state.lastEtag;
-            if (!remoteChanged) {
-              if (!isDirty(local)) return null;
-              return publish(local, { ifMatch: state.lastEtag }, count);
-            }
-            return mergeRemote(remote, local).then(function (merged) {
-              if (merged === null) {
-                report.canceled = true;
-                return null;
-              }
-              return exportLocal().then(function (after) {
-                // A clean local workspace that merged remote content is
-                // already identical to the remote: nothing to publish.
-                if (!isDirty(local)) {
-                  state.lastEtag = remote.etag;
-                  state.lastFingerprint = after.fingerprint;
-                  persist();
-                  return null;
-                }
-                return publish(after, { ifMatch: remote.etag }, count);
-              });
+          // A library that never held anything (cleared data, a new browser) never
+          // publishes over the remote: it downloads the remote and merges it.
+          return library.isBlank().then(function (blank) {
+            return client.getFile(WORKSPACE_FILE, blank ? "" : state.lastEtag).then(function (remote) {
+              return syncWith(local, blank, remote, count);
             });
+          });
+        });
+      }
+
+      function syncWith(local, blank, remote, count) {
+        if (remote.status === "missing") {
+          if (!local.entries) {
+            report.empty = true;
+            return null;
+          }
+          return publish(local, { ifNoneMatch: "*" }, count);
+        }
+        const remoteChanged = remote.status === "ok" && (blank || remote.etag !== state.lastEtag);
+        if (!remoteChanged) {
+          if (!isDirty(local)) return null;
+          return publish(local, { ifMatch: state.lastEtag }, count);
+        }
+        return mergeRemote(remote, local).then(function (merged) {
+          if (merged === null) {
+            report.canceled = true;
+            return null;
+          }
+          return exportLocal().then(function (after) {
+            // A clean local workspace that merged remote content is
+            // already identical to the remote: nothing to publish. A blank
+            // browser never publishes.
+            if (blank || !isDirty(local)) {
+              state.lastEtag = remote.etag;
+              state.lastFingerprint = after.fingerprint;
+              persist();
+              return null;
+            }
+            return publish(after, { ifMatch: remote.etag }, count, remote);
           });
         });
       }
@@ -449,8 +489,35 @@
         });
       }
 
-      function publish(local, precondition, count) {
-        return client.putFile(WORKSPACE_FILE, local.bytes, precondition).then(function (result) {
+      /* The remote file that this publish replaces, as bytes. `known` is a download
+       * that has the expected ETag already. Resolves to null when the file changed
+       * (or vanished) since the precondition was made. */
+      function currentRemote(precondition, known) {
+        if (known && known.status === "ok" && known.etag === precondition.ifMatch) return Promise.resolve(known);
+        return client.getFile(WORKSPACE_FILE, "").then(function (remote) {
+          return remote.status === "ok" && remote.etag === precondition.ifMatch ? remote : null;
+        });
+      }
+
+      /* Keeps the package that is about to be replaced (layer 3 of
+       * implementation/REMOTE_LIBRARY_SAFETY.md). Resolves to false when another client
+       * published first. An empty package is never copied over a backup. */
+      function backupBefore(precondition, known) {
+        if (!precondition.ifMatch) return Promise.resolve(true);
+        return currentRemote(precondition, known).then(function (remote) {
+          if (!remote) return false;
+          return library.inspectPackage(new Uint8Array(remote.bytes).buffer).then(function (old) {
+            if (!old.manifest.library.length) return true;
+            return backupRemoteFile(client, WORKSPACE_FILE, remote.bytes).then(function () { return true; });
+          });
+        });
+      }
+
+      function publish(local, precondition, count, known) {
+        return backupBefore(precondition, known).then(function (ok) {
+          if (!ok) return { status: "conflict" };
+          return client.putFile(WORKSPACE_FILE, local.bytes, precondition);
+        }).then(function (result) {
           if (result.status === "conflict") {
             // Another client published first: forget the stale ETag so the
             // next attempt downloads and merges the newer remote.
@@ -497,5 +564,7 @@
     createClient: createClient,
     createSync: createSync,
     fingerprint: fingerprint,
+    backupNames: backupNames,
+    backupRemoteFile: backupRemoteFile,
   };
 })();

@@ -78,7 +78,7 @@ repository on a Windows drive, `scripts/build-core.sh` compiles in WSL's own dis
 ```bash
 node tests/core/core.test.js                                  # core in Node: 31 tests, ~15 s
 node tests/core/mac_app.test.js                               # machine wrapper in Node: 18 tests
-for t in mac_config build_script serve keymap rom_library mac_image library_archive library_package disk_library snapshot_codec remote_workspace remote_library remote_library_metadata remote_library_tombstones remote_library_blob_types; do node tests/library/$t.test.js || break; done
+for t in mac_config build_script serve keymap rom_library mac_image library_archive library_package disk_library snapshot_codec remote_workspace remote_library remote_library_metadata remote_library_tombstones remote_library_blob_types remote_library_safety; do node tests/library/$t.test.js || break; done
 node tests/automation/headless.test.js                        # automation API: 15 tests
 node tests/automation/mcp.test.js                             # MCP server
 node tests/browser/browser.test.js                            # the page in headless Chrome: 35 tests
@@ -133,6 +133,7 @@ build/, dist/        Build output and the site (not versioned)
 - `implementation/CORE_API.md`: the core's functions (`pce_mac_*`).
 - `implementation/WEB.md`: the page (architecture, API, tests).
 - `implementation/LIBRARY.md`: the floppy library and snapshots.
+- `implementation/REMOTE_LIBRARY_SAFETY.md`: how remote sync is protected from wiping the library, and how to recover.
 - `AUTOMATION.md`: the headless automation API and the MCP server.
 - `DEPLOY.md`: publishing the site (own Apache server, GitHub Pages, remote sync and CORS).
 - `implementation/PORTING.md`: how the pce_ST shell is brought over and changed for the Mac.

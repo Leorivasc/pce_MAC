@@ -82,7 +82,9 @@ Two scopes: the floppies in the drives (one `workspace.pcemac`) or the whole lib
 tombstones for deletions). Blob types are the image extensions; when a blob is missing under
 the type the manifest names, the other types are tried (an entry renamed from `.img` to
 `.image` keeps revisions stored as `.img`). The library panel's title bar has the sync
-button (LED) and the settings button. Tests: `tests/library/remote_*.test.js` against a
+button (LED) and the settings button. A sync never describes a library that is not loaded,
+never publishes from a blank browser, keeps `.bak` copies of what it replaces and never drops
+an entry without a deletion record (`REMOTE_LIBRARY_SAFETY.md`). Tests: `tests/library/remote_*.test.js` against a
 mock WebDAV server (`remote_test_support.js`), and one browser test.
 
 ## Tests

@@ -257,6 +257,11 @@
       cleanupBtn.disabled = true;
       showMessage("Cleaning up...", "");
       sync.collectGarbage().then(function (report) {
+        if (report.blank) {
+          showMessage("The remote library index is empty, so nothing was removed (it may have been wiped; " +
+            "see implementation/REMOTE_LIBRARY_SAFETY.md).", "error");
+          return;
+        }
         showMessage("Removed " + report.deleted + " unused remote file(s)" +
           (report.young ? "; " + report.young + " recent one(s) kept" : "") + ".", "success");
       }).catch(function (err) {

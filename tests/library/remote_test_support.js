@@ -93,6 +93,7 @@ function startServer(options) {
         dirs.add(name); res.writeHead(201); res.end(); return;
       }
       if (req.method === "PUT") {
+        if (options && options.failPut && options.failPut(name)) { res.writeHead(500); res.end(); return; }
         const slash = name.lastIndexOf("/");
         if (slash >= 0 && !dirs.has(name.substring(0, slash + 1))) { res.writeHead(409); res.end(); return; }
         stats.puts++;

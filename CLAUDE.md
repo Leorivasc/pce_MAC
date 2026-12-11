@@ -24,6 +24,15 @@ Read `implementation/NOTES.md` before planning and update it after every improve
 - Prefix for names, globals and storage keys is `PCE_MAC` / `pce_mac_`. No reference
   to jsA8E/A8E or to pce_ST/`PCE_ST` may be introduced in the code (globals, storage
   keys, UI text, comments, paths). Attribution goes in `NOTICE.md` only.
+  This rule is for the files that ship and run. Developer documents (`CLAUDE.md`,
+  `implementation/*.md`) may name the sibling projects.
+- **Shell fixes go to all three projects.** The web shell (library, sync, proxy, worker,
+  renderer, automation) also lives in the sibling projects `../pce_ST` and `../A8E`
+  (`jsA8E/`). When I give you a bug in the shell, find the same code in the other two
+  and say if it is affected. If it is, apply the fix there too, changed for that
+  project's names and with its own regression test, `NOTES.md` entry and test run.
+  Follow the rules of each project's own `CLAUDE.md`. Use the working
+  project `../pce_ST`, not the read-only `reference/pce_ST/`.
 - **Apple's ROMs and system software are copyrighted.** Never commit them, never put
   them in test fixtures, never download them. The user keeps them in `roms/user/`
   (ignored by git).

@@ -33,7 +33,7 @@ function createFakeIndexedDB() {
       const data = stores.get(name);
       const keyPath = keyPaths.get(name);
       return {
-        getAll: function () { return request(function () { return Array.from(data.values()).map(structuredClone); }); },
+        getAll: function () { return request(function () { return Array.from(data.values()).map(function (value) { return structuredClone(value); }); }); },
         get: function (key) { return request(function () { return data.has(key) ? structuredClone(data.get(key)) : undefined; }); },
         put: function (value) {
           const copy = structuredClone(value);

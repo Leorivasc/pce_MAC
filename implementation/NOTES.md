@@ -457,6 +457,24 @@ now refused.
   in-memory IndexedDB and the test WebDAV server); the `.bak` files with the Nextcloud
   CORS settings (they use only GET, HEAD and PUT).
 
+### 22. The publish workflow failed on Node 22 (2026-12-11)
+
+- **Symptom:** the "Library tests" step of `publish-web.yml` failed with exit code 1, so
+  the steps after it (and the deploy) did not run. GitHub also showed "Node.js 20 is
+  deprecated" for `actions/cache@v4` and `actions/setup-node@v4`. That is only a warning;
+  it did not cause the failure.
+- **Cause:** `tests/library/fake_indexeddb.js` used `.map(structuredClone)`. `map` calls
+  its function with (value, index, array), so the index became the options argument of
+  `structuredClone`. Node 18 ignores it; Node 22 and 24 throw `TypeError: Options cannot
+  be converted to a dictionary`. Local runs used Node 18, so nothing failed.
+- **Fix:** `.map(function (value) { return structuredClone(value); })`. A test helper
+  changed; the test itself and the library code are the same.
+- **Rule:** pass a function that takes one argument to `structuredClone` and to other
+  functions with optional arguments (`parseInt` has the same trap). Run the library
+  suites with Node 18 and with a newer Node before a push.
+- **Not verified:** Node 22 itself (not installed here); it was checked with Node 24
+  (the one in emsdk) and Node 18. The warning about the actions is not fixed yet.
+
 ### Building on a Windows drive
 
 Inherited from pce_ST (its finding 38). On one development machine (Windows 11, WSL 2, the

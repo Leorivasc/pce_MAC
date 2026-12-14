@@ -664,6 +664,11 @@ test), comes with a test, and is listed here. Prefer the glue when a change can 
 |---|---|---|---|
 | (none yet) | | | |
 
+**MCP server: answers lost at the end of the input (2026-12-14).** When a client wrote its
+calls and closed the input, the server stopped before the calls that waited (`system.boot`,
+snapshots) had an answer. It now waits for its queue first. Test: the last part of
+`tests/automation/mcp.test.js`.
+
 ## Next step
 
 Phase 2 is complete (finding 19). Other Mac models are not pursued (`REQUIREMENTS.md`,

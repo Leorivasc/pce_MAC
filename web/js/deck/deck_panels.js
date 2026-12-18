@@ -1031,20 +1031,27 @@
   // -------------------------------------------------------------------
   // SNAPSHOTS: the quick slot shared with index.html, export and import.
 
+  // The panel is narrow (112 px of content in the left column) and short (122 px at its
+  // minimum height): the buttons are in a 2 x 2 grid and the text is in short lines.
+  const SNAPSHOT_BUTTON_H = 22;
+  const SNAPSHOT_GAP = 5;
+  const SNAPSHOT_LINE_H = 13;
+
   class SnapshotPanel extends ControlPanel {
     constructor() {
       super();
+      this.LINE_H = SNAPSHOT_LINE_H;
       const busy = function () { return !!M.state.snapshotBusy || !app() || !app().isReady(); };
       this.tools = [
-        this.add(button("QUICK SAVE", { w: 80, isDisabled: busy, tooltip: "Save the whole machine in the browser's quick slot", onClick: M.quickSave })),
-        this.add(button("QUICK LOAD", {
-          w: 80,
+        this.add(button("SAVE", { h: SNAPSHOT_BUTTON_H, isDisabled: busy, tooltip: "Save the whole machine in the browser's quick slot (not while a hard disk is mounted)", onClick: M.quickSave })),
+        this.add(button("LOAD", {
+          h: SNAPSHOT_BUTTON_H,
           isDisabled: function () { return busy() || !M.state.quickSnapshot; },
           tooltip: "Restore the machine from the quick slot",
           onClick: M.quickLoad,
         })),
-        this.add(button("EXPORT", { w: 60, isDisabled: busy, tooltip: "Download a snapshot file", onClick: M.exportSnapshot })),
-        this.add(button("IMPORT", { w: 60, isDisabled: busy, tooltip: "Restore the machine from a snapshot file", onClick: M.importSnapshot })),
+        this.add(button("EXPORT", { h: SNAPSHOT_BUTTON_H, isDisabled: busy, tooltip: "Download a snapshot file", onClick: M.exportSnapshot })),
+        this.add(button("IMPORT", { h: SNAPSHOT_BUTTON_H, isDisabled: busy, tooltip: "Restore the machine from a snapshot file (not while a hard disk is mounted)", onClick: M.importSnapshot })),
       ];
     }
 
@@ -1053,25 +1060,35 @@
     }
 
     layout() {
-      this.infoY = W.flowButtons(this.tools, this.x, this.y, this.w, 6) + 10;
+      const bw = Math.floor((this.w - SNAPSHOT_GAP) / 2);
+      this.tools.forEach((b, i) => {
+        b.w = bw;
+        b.moveTo(this.x + (i % 2) * (bw + SNAPSHOT_GAP), this.y + Math.floor(i / 2) * (SNAPSHOT_BUTTON_H + SNAPSHOT_GAP));
+      });
+      this.textY = this.y + 2 * (SNAPSHOT_BUTTON_H + SNAPSHOT_GAP) + 3;
+    }
+
+    // At most 4 lines: the state of the slot (or the running action), and the date, the
+    // ROM and the memory of the saved snapshot. The hard-disk rule is in the tooltips.
+    textLines() {
+      const slot = M.state.quickSnapshot;
+      const lines = [M.state.snapshotBusy ? M.state.snapshotBusy + "..." : slot ? "Quick slot:" : "Quick slot: empty"];
+      if (slot) {
+        const meta = slot.meta || {};
+        lines.push(new Date(meta.created).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }));
+        lines.push("ROM " + (meta.romLabel || "?"));
+        lines.push((meta.config ? meta.config.ramKB / 1024 + " MB RAM, " : "") + formatSize(slot.size));
+      }
+      return lines;
     }
 
     drawContent() {
-      const slot = M.state.quickSnapshot;
-      let y = this.infoY;
-      if (M.state.snapshotBusy) {
-        drawText(M.state.snapshotBusy + "...", this.x, y, { color: "amber", maxW: this.w });
-        y += 14;
-      }
-      if (!slot) {
-        drawText("Quick slot: empty", this.x, y, { color: "muted", maxW: this.w });
-      } else {
-        const meta = slot.meta || {};
-        drawText("Quick slot:", this.x, y, { color: "muted", maxW: this.w });
-        drawText(new Date(meta.created).toLocaleString(), this.x, y + 13, { maxW: this.w });
-        drawText("ROM " + (meta.romLabel || "?") + ", " + (meta.config ? meta.config.ramKB / 1024 : "?") + " MB, " + formatSize(slot.size), this.x, y + 26, { color: "muted", maxW: this.w });
-      }
-      drawText("Not while a hard disk is mounted.", this.x, this.y + this.h - 12, { color: "muted", maxW: this.w });
+      const lines = this.textLines();
+      const colors = ["muted", "text", "muted", "muted"];
+      lines.forEach((value, i) => {
+        const color = i === 0 && M.state.snapshotBusy ? "amber" : colors[i];
+        drawText(value, this.x, this.textY + i * SNAPSHOT_LINE_H, { color: color, maxW: this.w });
+      });
     }
   }
 
@@ -1480,6 +1497,7 @@
     window.PCE_MACDeckPanels = {
       screen: screenPanel,
       library: libraryPanel,
+      snapshots: null,
       keyboard: keyboardWidget,
       panels: panelsPanel,
       applyLayoutPreset: applyLayoutPreset,
@@ -1498,6 +1516,7 @@
       telemetry: new TelemetryPanel(),
       remote: new RemotePanel(),
     };
+    window.PCE_MACDeckPanels.snapshots = panelWidgets.snapshots;
     return Object.keys(panelWidgets).map(function (key) {
       return { key: key, widget: panelWidgets[key] };
     });

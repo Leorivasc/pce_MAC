@@ -70,8 +70,8 @@ Open it at `http://127.0.0.1:8080/web/deck.html` (`?crt=0` turns the CRT filter 
 
 ## Tests
 
-- `tests/library/deck_logic.test.js` (27 tests): the pure logic in Node.
-- `tests/browser/deck.test.js` (18 tests): the page in headless Chrome. One test needs
+- `tests/library/deck_logic.test.js` (29 tests): the pure logic in Node.
+- `tests/browser/deck.test.js` (19 tests): the page in headless Chrome. One test needs
   the user's ROM and System disk (boot to the Finder and read the telemetry); the others
   use the fake 128 KB ROM of `browser.test.js`.
 

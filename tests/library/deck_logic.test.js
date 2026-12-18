@@ -94,6 +94,42 @@ test("presets: in a 1200 x 900 window the visible panels of each preset do not o
   }
 });
 
+// Window sizes from the smallest canvas (1100 x 700) to a large screen.
+const WINDOW_SIZES = [[1100, 700], [1100, 744], [1280, 720], [1366, 768], [1280, 800], [1200, 900], [1920, 1080], [2560, 1440]];
+
+test("presets: SNAPSHOTS is inside the canvas at its minimum size or more, in every window size", function () {
+  for (const size of WINDOW_SIZES) {
+    const cw = Math.max(1100, size[0] - 44), ch = Math.max(700, size[1] - 44);
+    for (const name of Logic.PRESET_NAMES) {
+      const p = Logic.defaultPanels(name, size[0], size[1]).find(function (q) { return q.key === "snapshots"; });
+      const where = size.join(" x ") + " " + name + ": snapshots " + [p.x, p.y, p.w, p.h].join("/");
+      assert.ok(p.x >= 0 && p.y >= 0 && p.x + p.w <= cw && p.y + p.h <= ch, where + " is inside " + cw + " x " + ch);
+      assert.ok(p.w >= p.minSize.w && p.h >= p.minSize.h, where + " is at least its minimum size");
+    }
+  }
+});
+
+test("presets: in a short window WORK moves SNAPSHOTS to the low row, beside a narrower library", function () {
+  for (const size of WINDOW_SIZES) {
+    const shown = Logic.defaultPanels("work", size[0], size[1]).filter(function (p) { return p.visible; });
+    const snapshots = shown.find(function (p) { return p.key === "snapshots"; });
+    for (const other of shown) {
+      if (other === snapshots) continue;
+      const overlap = snapshots.x < other.x + other.w && other.x < snapshots.x + snapshots.w &&
+        snapshots.y < other.y + other.h && other.y < snapshots.y + snapshots.h;
+      assert.equal(overlap, false, size.join(" x ") + ": snapshots overlaps " + other.key);
+    }
+  }
+  const short = Logic.defaultPanels("work", 1100, 700);
+  const find = function (key) { return short.find(function (p) { return p.key === key; }); };
+  assert.equal(find("snapshots").y, find("library").y, "in the low row");
+  assert.equal(find("snapshots").x + find("snapshots").w, find("screen").x + find("screen").w, "at the right end");
+  assert.equal(find("library").x + find("library").w + 10, find("snapshots").x, "the library ends a gap before it");
+  // A tall window keeps SNAPSHOTS in the left column, under PANELS.
+  const tall = Logic.defaultPanels("work", 1200, 900);
+  assert.equal(tall.find(function (p) { return p.key === "snapshots"; }).x, 18);
+});
+
 test("presets: the screen panel keeps room for a picture with the Mac's aspect", function () {
   const screen = Logic.defaultPanels("emulation", 1200, 900)[0];
   const display = Logic.fitAspect(screen.w - 12, screen.h - 42, Logic.SCREEN_ASPECT);

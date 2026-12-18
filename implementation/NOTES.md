@@ -495,7 +495,26 @@ now refused.
 - **Telemetry:** the low-memory addresses other than MemTop were not checked by an
   earlier test. The browser test checks them on a real boot to the Finder: MemTop is 4 MB,
   CurApName is "Finder", the zones are in order.
-- **Tests:** `tests/library/deck_logic.test.js` (27), `tests/browser/deck.test.js` (18,
+- **SNAPSHOTS panel (2026-12-18, seen in a screenshot of pce_ST's deck):** the four
+  buttons took four rows of the 112 px wide panel, and the hint line was drawn at the
+  panel bottom, so at the minimum height (160 px, the size in a short window) the text
+  was on top of IMPORT and below the panel. Now the buttons are in a 2 x 2 grid (SAVE,
+  LOAD, EXPORT, IMPORT), the slot is in short lines (state, short date, ROM, memory and
+  size) and the hard-disk rule is in the tooltips of SAVE and IMPORT. Test: "the
+  SNAPSHOTS panel at its minimum height ..."; it failed before the fix. Same fix in
+  pce_ST and A8E.
+- **Short windows (2026-12-18, found while porting the deck to pce_ST):** the left column
+  (DECK TOOLS to y = 288, PANELS 300 px, SNAPSHOTS 160 px) needs a canvas 780 px high;
+  below that SNAPSHOTS was partly below the canvas. Now, when it does not fit, SNAPSHOTS
+  goes to the right end of the low row; in WORK the library is narrower. It is never
+  placed below the canvas. Tests first, over 8 window sizes (`deck_logic.test.js`). Same
+  fix in pce_ST and A8E.
+- **PENDING (next task, agreed with the user on 2026-12-18), layout:** the same check
+  shows other default rectangles outside the canvas or overlapping: in EMULATION the
+  low-row panels are below the canvas at 1366 x 768 and larger; TELEMETRY and REMOTE SYNC are below the canvas under about 860 px;
+  MEDIA overlaps DATA FEED (WORK) and REMOTE SYNC (STORAGE) under about 800 px; the library
+  and the hard disks are under their minimum height in some sizes.
+- **Tests:** `tests/library/deck_logic.test.js` (29), `tests/browser/deck.test.js` (19,
   one needs the ROM and the System disk).
 - **Not verified:** real touch devices, Firefox and Safari, HiDPI, a real WebDAV server
   from the deck, the CRT filter on a real GPU. **Open:** legal review of p5.js v1.4.1

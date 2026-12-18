@@ -406,6 +406,40 @@ test("snapshots: the deck's quick slot is the one index.html shows; a restore br
   await page.close();
 });
 
+test("the SNAPSHOTS panel at its minimum height shows its buttons and every text line, with no overlap", async function () {
+  const page = await openDeck();
+  await loadFakeRom(page);
+  await page.evaluate("PCE_MACDeckMachine.quickSave().then(function () { return true; })");
+  // The panel at its minimum size (the size of a short window) and a busy label shown.
+  await page.evaluate(`(function () {
+    var p = DeckAppMainLoop.layoutManager.getDrawablePanels().find(function (q) { return q.key === 'snapshots'; });
+    p.w = p.minSize.w; p.h = p.minSize.h; PCE_MACDeckMachine.state.snapshotBusy = 'SAVING';
+    DeckAppMainLoop.syncPanelBoundComponents(); return true;
+  })()`);
+  await page.sleep(200);
+  const box = await page.evaluate(`(function () {
+    var s = PCE_MACDeckPanels.snapshots, p = s.panel;
+    textSize(10);
+    var lines = s.textLines();
+    return { panel: { x: p.x, y: p.y, w: p.w, h: p.h }, body: { x: s.x, w: s.w }, textY: s.textY, lineH: s.LINE_H, lines: lines,
+      widths: lines.map(function (l) { return textWidth(l); }),
+      buttons: s.tools.map(function (b) { return { label: b.label, x: b.x, y: b.y, w: b.w, h: b.h }; }) };
+  })()`);
+  await page.evaluate("PCE_MACDeckMachine.state.snapshotBusy = ''; true");
+  assert.equal(box.lines.length, 4, "busy, then the date, the ROM and the machine of the slot: " + JSON.stringify(box.lines));
+  assert.equal(box.lines[0], "SAVING...");
+  assert.equal(box.lines[2], "ROM Fake");
+  assert.match(box.lines[3], /^4 MB RAM, /);
+  const bottom = box.panel.y + box.panel.h - 4;
+  for (const b of box.buttons) {
+    assert.ok(b.x >= box.panel.x && b.x + b.w <= box.panel.x + box.panel.w, b.label + " inside the panel width");
+    assert.ok(b.y + b.h <= box.textY, b.label + " above the text");
+  }
+  assert.ok(box.textY + box.lines.length * box.lineH <= bottom, "the text ends at " + (box.textY + box.lines.length * box.lineH) + ", the panel at " + bottom);
+  box.widths.forEach(function (w, i) { assert.ok(w <= box.body.w, "line not cut: " + box.lines[i] + " (" + Math.round(w) + " > " + box.body.w + ")"); });
+  await page.close();
+});
+
 test("hard disks: CREATE adds a blank disk; ID 6 on a running Mac waits for the restart the deck offers", async function () {
   const page = await openDeck();
   await loadFakeRom(page);

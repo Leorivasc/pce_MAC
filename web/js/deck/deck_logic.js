@@ -56,6 +56,8 @@
 
   // Every panel of the deck with its rectangle for the preset, computed from the size of
   // the browser window. visible tells if the preset shows it.
+  const SNAPSHOTS_MIN_H = 160;
+
   function defaultPanels(preset, viewW, viewH) {
     const name = isPreset(preset) ? preset : "work";
     const cw = Math.max(1100, viewW - 44);
@@ -82,8 +84,17 @@
     const rightX = left + leftW + gap;
     const sideLowY = name === "emulation" ? 28 + machineH + gap + mediaH + gap : lowY;
     const sideLowH = Math.max(120, ch - sideLowY - 12);
-    // WORK gives the whole low row to the library; STORAGE shares it with the hard disks.
-    const libraryW = name === "storage" ? leftW : screenW;
+    // SNAPSHOTS goes under PANELS when the left column has room for it. In a short window
+    // it goes to the right end of the low row (in WORK, beside a narrower library), and
+    // never below the canvas (in EMULATION the low row can be below the screen).
+    const snapW = 132;
+    const leftColumnFits = snapY + SNAPSHOTS_MIN_H + 12 <= ch;
+    const snapH = leftColumnFits ? Math.min(220, ch - snapY - 12) : Math.max(SNAPSHOTS_MIN_H, Math.min(220, lowH));
+    const snap = leftColumnFits
+      ? { x: 18, y: snapY }
+      : { x: left + screenW - snapW, y: Math.min(lowY, ch - 12 - snapH) };
+    // WORK gives the low row to the library; STORAGE shares it with the hard disks.
+    const libraryW = name === "storage" ? leftW : leftColumnFits ? screenW : screenW - snapW - gap;
     const panels = [
       { key: "screen", x: left, y: 28, w: screenW, h: screenH, label: "MACINTOSH PLUS", accent: "line", minSize: { w: 300, h: 240 } },
       { key: "machine", x: sideX, y: 28, w: sideW, h: machineH, label: "MACHINE", accent: "amber", minSize: { w: 260, h: 190 } },
@@ -92,7 +103,7 @@
       { key: "keyboard", x: left, y: lowY, w: screenW, h: lowH, label: "KEYBOARD", accent: "line", minSize: { w: 480, h: 150 } },
       { key: "library", x: left, y: lowY, w: libraryW, h: lowH, label: "FLOPPY LIBRARY", accent: "amber", minSize: { w: 320, h: 200 } },
       { key: "harddisks", x: rightX, y: lowY, w: rightW, h: lowH, label: "HARD DISKS (SCSI)", accent: "pink", minSize: { w: 280, h: 220 } },
-      { key: "snapshots", x: 18, y: snapY, w: 132, h: Math.max(160, Math.min(220, ch - snapY - 12)), label: "SNAPSHOTS", accent: "amber", minSize: { w: 120, h: 160 } },
+      { key: "snapshots", x: snap.x, y: snap.y, w: snapW, h: snapH, label: "SNAPSHOTS", accent: "amber", minSize: { w: 120, h: SNAPSHOTS_MIN_H } },
       { key: "feed", x: sideX, y: sideLowY, w: sideW, h: sideLowH, label: "DATA FEED", accent: "line", minSize: { w: 220, h: 120 } },
       // EMULATION shows TELEMETRY in place of the DATA FEED.
       { key: "telemetry", x: sideX, y: sideLowY, w: sideW, h: Math.max(340, sideLowH), label: "TELEMETRY", accent: "line", minSize: { w: 300, h: 340 } },

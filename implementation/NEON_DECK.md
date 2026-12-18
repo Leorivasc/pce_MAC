@@ -53,6 +53,17 @@ Open it at `http://127.0.0.1:8080/web/deck.html` (`?crt=0` turns the CRT filter 
 - **Presets.** EMULATION (screen, machine, media, telemetry), WORK (adds the floppy
   library, the data feed and snapshots), STORAGE (floppy library, hard disks, remote
   sync). The PANELS panel switches them and opens single panels.
+- **Layout.** Three columns. The left one: the Neon Deck tools, PANELS, SNAPSHOTS. The
+  middle one: the screen and the low row under it. The side one: MACHINE, MEDIA and one
+  panel under them (data feed, telemetry, remote sync). The panels of a column do not
+  overlap and stay inside the canvas, also the panels that a preset hides (PANELS opens
+  them in their preset rectangles). MEDIA gets shorter, to its minimum, to give TELEMETRY
+  its 340 px. The canvas is never smaller than `deck_logic.MIN_CANVAS` (1140 x 850), the size
+  that holds every panel of every preset at its minimum size. In a smaller window the
+  page scrolls: `deck.html` has no `overflow: hidden`, and the canvas margins are 44 px
+  (as in the layout), so a vertical scroll bar does not cause a horizontal one. The
+  screen follows the window height, so it stays in view; in EMULATION the low-row panels
+  open over the bottom of the screen.
 - **Panel order.** Neon Deck draws panels and gives them clicks in a fixed list order.
   Presets put some panels in the same place (the keyboard and the floppy library; the
   data feed, telemetry and remote sync). A panel opened from its launcher is moved to
@@ -70,8 +81,8 @@ Open it at `http://127.0.0.1:8080/web/deck.html` (`?crt=0` turns the CRT filter 
 
 ## Tests
 
-- `tests/library/deck_logic.test.js` (29 tests): the pure logic in Node.
-- `tests/browser/deck.test.js` (19 tests): the page in headless Chrome. One test needs
+- `tests/library/deck_logic.test.js` (32 tests): the pure logic in Node.
+- `tests/browser/deck.test.js` (20 tests): the page in headless Chrome. One test needs
   the user's ROM and System disk (boot to the Finder and read the telemetry); the others
   use the fake 128 KB ROM of `browser.test.js`.
 

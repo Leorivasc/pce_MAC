@@ -36,6 +36,9 @@ names are all in English. Conversations about the project may be in any language
   (2026-12-06) built, tested and published the site. **Phase 2 is complete.**
 - **Remote library safety** (2026-12-11, finding 21): five layers against a wiped
   `library.json` or workspace package; `tests/library/remote_library_safety.test.js`.
+- **Neon Deck page** (2026-12-17, finding 23; branch `neon_deck`): `web/deck.html`, an
+  experimental second page on p5.js and Neon Deck, ported from A8E's deck. `index.html`
+  is not changed. `implementation/NEON_DECK.md`.
 - **After phase 2:** other Mac models were evaluated and are not pursued: the Plus stays
   the only machine (`REQUIREMENTS.md`, decision 7, 2026-12-06).
 - The HFS/MFS reader read and verified 16 real floppies of the user (10 MFS: the 128K
@@ -468,6 +471,36 @@ now refused.
   suites with Node 18 and with a newer Node before a push.
 - **Not verified:** Node 22 itself (not installed here); it was checked with Node 24
   (the one in emsdk) and Node 18. The warning about the actions is not fixed yet.
+
+### 23. The Neon Deck page (2026-12-17)
+
+- **What:** `web/deck.html` and `web/js/deck/`, from A8E's deck (its guide,
+  section 7), changed for the Mac: the 512x342 screen, the Mac Plus keyboard, the ROM and
+  RAM choices, two floppy drives with the Mac's rules, SCSI ID 6 and 5, snapshots,
+  remote sync, and telemetry from the Mac's low memory. Details:
+  `implementation/NEON_DECK.md`.
+- **Decisions:** the deck copies the main page's rules (`ui.js`, `harddisk_ui.js`,
+  `snapshot_ui.js`) instead of sharing them, so that no base file changes; the vendored
+  files go to `web/vendor/` (the project's place for them); the presets are EMULATION,
+  WORK and STORAGE; a 128 KB file dropped on the screen is a ROM; the hard-disk server
+  copies are not ported.
+- **Bug found by the tests:** Neon Deck draws panels and routes clicks in a fixed list
+  order, and the presets put the keyboard and the floppy library in the same place, so
+  the keyboard opened from its launcher was under the library and its keys did not get
+  the clicks. No fixed order works for every preset (the data feed and telemetry change
+  places from one preset to the other), so a panel opened from a launcher now moves to
+  the end of both lists (`deck_logic.moveToEnd`). Test: "the KEYBOARD launcher opens the
+  keyboard on top of the library"; it fails without the move. A8E's deck had the same
+  problem; fixed there too on 2026-12-18 (its `tests/deck_panel_order.test.js`).
+- **Telemetry:** the low-memory addresses other than MemTop were not checked by an
+  earlier test. The browser test checks them on a real boot to the Finder: MemTop is 4 MB,
+  CurApName is "Finder", the zones are in order.
+- **Tests:** `tests/library/deck_logic.test.js` (27), `tests/browser/deck.test.js` (18,
+  one needs the ROM and the System disk).
+- **Not verified:** real touch devices, Firefox and Safari, HiDPI, a real WebDAV server
+  from the deck, the CRT filter on a real GPU. **Open:** legal review of p5.js v1.4.1
+  (LGPL-2.1) and of Neon Deck (`neon-deck-starter` has no license file) before a release;
+  `make-dist.sh` ships them with the rest of `web/`.
 
 ### Building on a Windows drive
 

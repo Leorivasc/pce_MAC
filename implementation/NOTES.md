@@ -546,6 +546,25 @@ now refused.
 - **Not changed:** a layout saved by Neon Deck before this fix keeps its old rectangles;
   choose a preset again to get the new ones.
 
+### 25. Deck panel headers as tabs (2026-12-19, branch `neon_deck`)
+
+- **Request (user):** panel headers drawn as a tab in the frame color, from the top-left
+  corner, as wide as the title, with a diagonal right edge, not as a full-width strip. In
+  the four projects, to be reviewed by the user.
+- **Change:** in Neon Deck (`neon-deck-starter` commit `f6636b5`): a new option
+  `DeckAppConfig.panelHeaderStyle` (`"band"`, the default, or `"tab"`), a per-panel
+  `headerStyle`, `DeckPanel.resolveHeaderStyle()` and `DeckAppMainLoop.drawPanelTabFrame()`.
+  Only the drawing changes: geometry, saved layout and hit testing are the same. The new
+  bundle is copied to `web/vendor/neon-deck/neon-deck.js` (before the copy it was the same
+  as `neon-deck-starter` commit `5360274`), and `deck_conf.js` sets `"tab"`.
+- **Test first:** `deck.test.js`, "panel headers are drawn as a solid tab ...": the page
+  style is `tab` and, in the canvas pixels of DECK TOOLS, the tab is in the frame color
+  and the area right of the tab, above the body, is not. It failed before the change; with
+  `"band"` forced, the pixel check fails too.
+- **Results (Chrome in WSL):** `deck.test.js` 21 passed (with the user's ROM), library 22 files,
+  `browser.test.js` 50 passed.
+- **Not verified:** the other themes than the default one, by eye.
+
 ### Building on a Windows drive
 
 Inherited from pce_ST (its finding 38). On one development machine (Windows 11, WSL 2, the

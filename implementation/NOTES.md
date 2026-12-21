@@ -36,6 +36,9 @@ names are all in English. Conversations about the project may be in any language
   (2026-12-06) built, tested and published the site. **Phase 2 is complete.**
 - **Remote library safety** (2026-12-11, finding 21): five layers against a wiped
   `library.json` or workspace package; `tests/library/remote_library_safety.test.js`.
+- **Neon Deck page** (2026-12-17, finding 23; branch `neon_deck`): `web/deck.html`, an
+  experimental second page on p5.js and Neon Deck, ported from A8E's deck. `index.html`
+  is not changed. `implementation/NEON_DECK.md`.
 - **After phase 2:** other Mac models were evaluated and are not pursued: the Plus stays
   the only machine (`REQUIREMENTS.md`, decision 7, 2026-12-06).
 - The HFS/MFS reader read and verified 16 real floppies of the user (10 MFS: the 128K
@@ -474,6 +477,120 @@ now refused.
   suites with Node 18 and with a newer Node before a push.
 - **Not verified:** Node 22 itself (not installed here); it was checked with Node 24
   (the one in emsdk) and Node 18. The warning about the actions is not fixed yet.
+
+### 23. The Neon Deck page (2026-12-17)
+
+- **What:** `web/deck.html` and `web/js/deck/`, from A8E's deck (its guide,
+  section 7), changed for the Mac: the 512x342 screen, the Mac Plus keyboard, the ROM and
+  RAM choices, two floppy drives with the Mac's rules, SCSI ID 6 and 5, snapshots,
+  remote sync, and telemetry from the Mac's low memory. Details:
+  `implementation/NEON_DECK.md`.
+- **Decisions:** the deck copies the main page's rules (`ui.js`, `harddisk_ui.js`,
+  `snapshot_ui.js`) instead of sharing them, so that no base file changes; the vendored
+  files go to `web/vendor/` (the project's place for them); the presets are EMULATION,
+  WORK and STORAGE; a 128 KB file dropped on the screen is a ROM; the hard-disk server
+  copies are not ported.
+- **Bug found by the tests:** Neon Deck draws panels and routes clicks in a fixed list
+  order, and the presets put the keyboard and the floppy library in the same place, so
+  the keyboard opened from its launcher was under the library and its keys did not get
+  the clicks. No fixed order works for every preset (the data feed and telemetry change
+  places from one preset to the other), so a panel opened from a launcher now moves to
+  the end of both lists (`deck_logic.moveToEnd`). Test: "the KEYBOARD launcher opens the
+  keyboard on top of the library"; it fails without the move. A8E's deck had the same
+  problem; fixed there too on 2026-12-18 (its `tests/deck_panel_order.test.js`).
+- **Telemetry:** the low-memory addresses other than MemTop were not checked by an
+  earlier test. The browser test checks them on a real boot to the Finder: MemTop is 4 MB,
+  CurApName is "Finder", the zones are in order.
+- **SNAPSHOTS panel (2026-12-18, seen in a screenshot of pce_ST's deck):** the four
+  buttons took four rows of the 112 px wide panel, and the hint line was drawn at the
+  panel bottom, so at the minimum height (160 px, the size in a short window) the text
+  was on top of IMPORT and below the panel. Now the buttons are in a 2 x 2 grid (SAVE,
+  LOAD, EXPORT, IMPORT), the slot is in short lines (state, short date, ROM, memory and
+  size) and the hard-disk rule is in the tooltips of SAVE and IMPORT. Test: "the
+  SNAPSHOTS panel at its minimum height ..."; it failed before the fix. Same fix in
+  pce_ST and A8E.
+- **Short windows (2026-12-18, found while porting the deck to pce_ST):** the left column
+  (DECK TOOLS to y = 288, PANELS 300 px, SNAPSHOTS 160 px) needs a canvas 780 px high;
+  below that SNAPSHOTS was partly below the canvas. Now, when it does not fit, SNAPSHOTS
+  goes to the right end of the low row; in WORK the library is narrower. It is never
+  placed below the canvas. Tests first, over 8 window sizes (`deck_logic.test.js`). Same
+  fix in pce_ST and A8E.
+- **DONE in section 24 (was PENDING, agreed with the user on 2026-12-18), layout:** the same check
+  shows other default rectangles outside the canvas or overlapping: in EMULATION the
+  low-row panels are below the canvas at 1366 x 768 and larger; TELEMETRY and REMOTE SYNC are below the canvas under about 860 px;
+  MEDIA overlaps DATA FEED (WORK) and REMOTE SYNC (STORAGE) under about 800 px; the library
+  and the hard disks are under their minimum height in some sizes.
+- **Tests:** `tests/library/deck_logic.test.js` (29), `tests/browser/deck.test.js` (19,
+  one needs the ROM and the System disk).
+- **Not verified:** real touch devices, Firefox and Safari, HiDPI, a real WebDAV server
+  from the deck, the CRT filter on a real GPU. **Open:** legal review of p5.js v1.4.1
+  (LGPL-2.1) and of Neon Deck (`neon-deck-starter` has no license file) before a release;
+  `make-dist.sh` ships them with the rest of `web/`.
+
+### 24. The deck layout in short and narrow windows (2026-12-18, branch `neon_deck`)
+
+- **Request (user):** the PENDING layout item of section 23, in the four projects together.
+- **Problem:** at the old minimum canvas (1100 x 700) there is not enough room for every
+  panel at its minimum size: the side column needs 850 px in EMULATION (MACHINE 200,
+  MEDIA 250, TELEMETRY 340), the STORAGE low row needs 620 px (library 320, hard disks
+  290). Also `deck.html` had `overflow: hidden`, so the parts of the canvas outside the
+  window could not be reached.
+- **Decision (user):** the canvas grows, and the page scrolls in a smaller window. No
+  overlap, and every panel keeps its minimum size.
+- **Fix:** the same as pce_ST's finding 45. `deck_logic.MIN_CANVAS` (1140 x 850) is the
+  minimum canvas of Neon Deck. `defaultPanels` has one rule for each column: the side
+  column stacks MACHINE, MEDIA and the panel under it (MEDIA gets shorter, from 300 to
+  250 px, for TELEMETRY's 340 px); the low row is at least 220 px high and stays inside
+  the canvas; SNAPSHOTS is always under PANELS. The screen follows the window height.
+  `deck.html` has no `overflow` rule now, and the canvas margins are 44 px.
+- **Tests first:** `deck_logic.test.js` (32): every panel inside the canvas at its
+  minimum size, no overlap between the visible panels, in 10 window sizes; the side
+  column; SNAPSHOTS; EMULATION; the minimum canvas. 7 failed before the fix.
+  `deck.test.js` (20, one needs the user's ROM): "a window smaller than the canvas scrolls
+  to every panel ..."; it failed with the old `overflow: hidden`. All passed (Chrome in
+  WSL, after `scripts/build-core.sh`).
+- **Not changed:** a layout saved by Neon Deck before this fix keeps its old rectangles;
+  choose a preset again to get the new ones.
+
+### 25. Deck panel headers as tabs (2026-12-19, branch `neon_deck`)
+
+- **Request (user):** panel headers drawn as a tab in the frame color, from the top-left
+  corner, as wide as the title, with a diagonal right edge, not as a full-width strip. In
+  the four projects, to be reviewed by the user.
+- **Change:** in Neon Deck (`neon-deck-starter` commit `f6636b5`): a new option
+  `DeckAppConfig.panelHeaderStyle` (`"band"`, the default, or `"tab"`), a per-panel
+  `headerStyle`, `DeckPanel.resolveHeaderStyle()` and `DeckAppMainLoop.drawPanelTabFrame()`.
+  Only the drawing changes: geometry, saved layout and hit testing are the same. The new
+  bundle is copied to `web/vendor/neon-deck/neon-deck.js` (before the copy it was the same
+  as `neon-deck-starter` commit `5360274`), and `deck_conf.js` sets `"tab"`.
+- **Test first:** `deck.test.js`, "panel headers are drawn as a solid tab ...": the page
+  style is `tab` and, in the canvas pixels of DECK TOOLS, the tab is in the frame color
+  and the area right of the tab, above the body, is not. It failed before the change; with
+  `"band"` forced, the pixel check fails too.
+- **Results (Chrome in WSL):** `deck.test.js` 21 passed (with the user's ROM), library 22 files,
+  `browser.test.js` 50 passed.
+- **Not verified:** the other themes than the default one, by eye.
+
+### 26. Deck popups stay in view in a scrolled window (2026-12-20, branch `neon_deck`)
+
+- **Request (user):** in `neon-deck-starter`'s new visual tester, the alert and confirm
+  popups moved the page to the top; the user asked for a fix, and for the new bundle in the
+  four projects.
+- **Change:** the Neon Deck bundle comes from `neon-deck-starter` commit `fb83a44`.
+  `DeckPopup` puts its box in the middle of the part of the canvas that the window shows,
+  not in the middle of the full canvas. Before, in a window smaller than the canvas and
+  scrolled, the box was out of view and only the dark cover showed. The same commit also
+  fixes two widgets that this deck does not use: the `DeckDataTable` header width and the
+  `SignalDialWidget` title, which was drawn over the ring. The bundle is copied to
+  `web/vendor/neon-deck/neon-deck.js` (before the copy it was the same as commit `f6636b5`).
+- **Test first:** `deck.test.js`, "in a small scrolled window a popup opens in view, and the
+  page does not scroll": a 600 x 400 window scrolled to the bottom right; an alert box
+  must be inside the window and the scroll position must not change. It failed with the
+  old bundle (the box was at -198, -139). The first version read the scroll position too
+  early, before the scroll bars came, and failed by 16 px in two projects; it now waits
+  for the page to settle.
+- **Results (Chrome in WSL):** `deck.test.js` 22 passed (with the user's ROM).
+- **Not verified:** a real touch device, Firefox and Safari.
 
 ### Building on a Windows drive
 

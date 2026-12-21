@@ -56,7 +56,7 @@ a Windows drive the build works in `~/.cache/pce_mac_build/` and copies the core
 | Automation API (21 tests) | `node tests/automation/headless.test.js` | ~5 s |
 | MCP server | `node tests/automation/mcp.test.js` | ~3 s |
 | Page in real Chrome (50 tests) | `node tests/browser/browser.test.js` | ~2 min |
-| Neon Deck page in real Chrome (21 tests) | `node tests/browser/deck.test.js` | ~20 s |
+| Neon Deck page in real Chrome (22 tests) | `node tests/browser/deck.test.js` | ~20 s |
 
 - **One test:** `--only=<part of its name>`, for example
   `node tests/core/core.test.js --only="Finder"`.

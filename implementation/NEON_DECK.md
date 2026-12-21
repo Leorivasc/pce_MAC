@@ -17,7 +17,7 @@ Open it at `http://127.0.0.1:8080/web/deck.html` (`?crt=0` turns the CRT filter 
 |---|---|
 | `web/deck.html` | The page: styles of the screen host, the script order. |
 | `web/vendor/p5/p5.js` | p5.js v1.4.1 (from `neon-deck-starter/vendor/`, commit `5360274`). |
-| `web/vendor/neon-deck/neon-deck.js` | The Neon Deck bundle (`neon-deck-starter/dist/`, commit `f6636b5`: `5360274` plus the panel header style, `NOTES.md` finding 25). Do not edit: it is generated there. |
+| `web/vendor/neon-deck/neon-deck.js` | The Neon Deck bundle (`neon-deck-starter/dist/`, commit `fb83a44`: `5360274` plus the panel header style, `NOTES.md` finding 25, and the popup that stays in view, finding 26). Do not edit: it is generated there. |
 | `web/js/deck/deck_conf.js` | `DeckAppConfig`: the page key `pce_mac_deck` (Neon Deck keeps the layout in `localStorage.neonDeckState` under it) and `panelHeaderStyle: "tab"` (panel headers are tabs, not full-width strips). |
 | `web/js/deck/deck_logic.js` | Pure logic (Node and page): clip path, screen fit, presets, panel under a point, panel order, key rectangles, modifiers, low-memory telemetry, rates. |
 | `web/js/deck/deck_machine.js` | `PCE_MACDeckMachine`: the bridge to the machine (screen, keyboard, mouse, ROM, RAM, floppies, floppy library, snapshots, drops). |
